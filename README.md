@@ -62,7 +62,11 @@ Here, BEVFusion only uses a single model without any test time augmentation. BEV
 
 ### Prerequisites
 
-The code is built with following libraries:
+This branch targets Python 3.10 so that the environment matches the Python of Triton Inference Server 24.03-24.10 containers. The pinned versions are in [docker/Dockerfile](docker/Dockerfile):
+
+- Python 3.10, PyTorch 2.1.2 + CUDA 12.1, mmcv-full 1.7.2 (built from source), mmdet 2.28.2, numpy 1.24.4, numba 0.58.1, torchpack 0.3.1
+
+The original environment (listed below) is kept in [docker/Dockerfile.py38](docker/Dockerfile.py38) for comparing results between the two:
 
 - Python >= 3.8, \<3.9
 - OpenMPI = 4.0.4 and mpi4py = 3.0.3 (Needed for torchpack)
