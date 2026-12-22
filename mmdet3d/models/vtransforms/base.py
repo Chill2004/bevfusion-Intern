@@ -134,7 +134,7 @@ class BaseTransform(nn.Module):
 
         return points
 
-    def get_cam_feats(self, x):
+    def get_cam_feats(self, x, mats_dict=None):
         raise NotImplementedError
 
     @force_fp32()
@@ -189,8 +189,12 @@ class BaseTransform(nn.Module):
         camera2lidar,
         img_aug_matrix,
         lidar_aug_matrix,
+        metas=None,
         **kwargs,
     ):
+        # `metas` is passed positionally by BEVFusion.extract_camera_features. Without
+        # this parameter the call only worked with fp16 on, because mmcv's force_fp32
+        # silently drops extra positional arguments.
         rots = camera2ego[..., :3, :3]
         trans = camera2ego[..., :3, 3]
         intrins = camera_intrinsics[..., :3, :3]

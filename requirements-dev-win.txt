@@ -1,0 +1,27 @@
+# Windows dev venv (Python 3.10), for editing, lint, unit tests and Triton clients.
+# Versions follow docker/Dockerfile. The CUDA ops of this repo (bev_pool, spconv, ...)
+# and mmcv-full are NOT built here: run the model inside the Docker image.
+#
+#   py -3.10 -m venv .venv
+#   .\.venv\Scripts\python.exe -m pip install "pip==24.0" "setuptools==69.5.1" wheel
+#   .\.venv\Scripts\python.exe -m pip install -r requirements-dev-win.txt
+
+--extra-index-url https://download.pytorch.org/whl/cu121
+torch==2.1.2
+torchvision==0.16.2
+
+# Same pins as docker/Dockerfile (mmcv-full, mmdet and mpi4py left out)
+numpy==1.24.4
+numba==0.58.1
+Pillow<10
+tqdm==4.66.4
+torchpack==0.3.1
+nuscenes-devkit==1.1.11
+onnx==1.16.1
+onnxsim==0.4.36
+
+# Triton client and dev tools
+tritonclient[all]
+flake8
+isort
+pytest
