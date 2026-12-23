@@ -136,3 +136,7 @@ runs/*
 # torch hipify generated files
 *_hip.*
 *.hip
+
+# Local checkpoints and run outputs
+pretrained/
+work_dirs/

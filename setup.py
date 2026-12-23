@@ -4,6 +4,25 @@ import torch
 from setuptools import find_packages, setup
 from torch.utils.cpp_extension import BuildExtension, CppExtension, CUDAExtension
 
+# 7.0 V100, 7.5 T4/GTX 16xx, 8.0 A100, 8.6 RTX 30xx/A10, 8.7 Jetson Orin, 8.9 RTX 40xx/L4, 9.0 H100.
+DEFAULT_CUDA_ARCHS = "7.0;7.5;8.0;8.6;8.7;8.9;9.0"
+
+
+def cuda_gencode_flags():
+    # TORCH_CUDA_ARCH_LIST (e.g. "7.5" or "8.0;8.6+PTX") narrows the build to the
+    # given GPUs; unset, every architecture in DEFAULT_CUDA_ARCHS is compiled.
+    archs = os.getenv("TORCH_CUDA_ARCH_LIST") or DEFAULT_CUDA_ARCHS
+    flags = []
+    for arch in archs.replace(" ", ";").split(";"):
+        if not arch:
+            continue
+        ptx = arch.endswith("+PTX")
+        num = arch.replace("+PTX", "").replace(".", "")
+        flags.append(f"-gencode=arch=compute_{num},code=sm_{num}")
+        if ptx:
+            flags.append(f"-gencode=arch=compute_{num},code=compute_{num}")
+    return flags
+
 
 def make_cuda_ext(
     name, module, sources, sources_cuda=[], extra_args=[], extra_include_path=[]
@@ -19,14 +38,7 @@ def make_cuda_ext(
             "-D__CUDA_NO_HALF_OPERATORS__",
             "-D__CUDA_NO_HALF_CONVERSIONS__",
             "-D__CUDA_NO_HALF2_OPERATORS__",
-            "-gencode=arch=compute_70,code=sm_70",
-            "-gencode=arch=compute_75,code=sm_75",
-            "-gencode=arch=compute_80,code=sm_80",
-            "-gencode=arch=compute_86,code=sm_86",
-            "-gencode=arch=compute_87,code=sm_87",
-            "-gencode=arch=compute_89,code=sm_89",
-            "-gencode=arch=compute_90,code=sm_90",
-        ]
+        ] + cuda_gencode_flags()
         sources += sources_cuda
     elif (torch.cuda.is_available() and torch.version.hip is not None) or os.getenv("FORCE_ROCM", "0") == 1:
         define_macros += [("WITH_ROCM", None)]
@@ -93,6 +105,16 @@ if __name__ == "__main__":
                 sources=[
                     "src/bev_pool_cpu.cpp",
                     "src/bev_pool_cuda.cu",
+                ],
+            ),
+            # Used by the radar branch (BEVFusion-R), but mmdet3d/ops/__init__.py
+            # imports it unconditionally, so it must be built for any model.
+            make_cuda_ext(
+                name="feature_decorator_ext",
+                module="mmdet3d.ops.feature_decorator",
+                sources=[
+                    "src/feature_decorator.cpp",
+                    "src/feature_decorator_cuda.cu",
                 ],
             ),
             make_cuda_ext(
