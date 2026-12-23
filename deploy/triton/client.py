@@ -133,10 +133,12 @@ def main():
         raise SystemExit(f"model '{args.model}' is not ready on {args.url}")
     outputs = [httpclient.InferRequestedOutput(n) for n in ("BOXES", "SCORES", "LABELS")]
 
-    saved, latencies = {}, []
+    saved, latencies, prep = {}, [], []
     for i in indices:
         info = infos[i]
+        t0 = time.perf_counter()
         inputs = build_inputs(info, args.data_root, with_points=not args.camera_only)
+        prep.append(time.perf_counter() - t0)
         start = time.perf_counter()
         res = client.infer(args.model, inputs, outputs=outputs)
         latencies.append(time.perf_counter() - start)
@@ -145,7 +147,7 @@ def main():
 
         keep = scores >= args.score
         print(f"[{i}] token={info['token']} boxes={len(scores)} above {args.score}: {keep.sum()} "
-              f"({latencies[-1] * 1000:.0f} ms)")
+              f"(request {latencies[-1] * 1000:.0f} ms, reading inputs {prep[-1] * 1000:.0f} ms)")
         if not args.all:
             print(f"{'class':<22}{'score':>6}  {'x':>7}{'y':>7}{'z':>6}  {'dx':>5}{'dy':>5}{'dz':>5}  {'yaw':>6}")
             for b, s, l in sorted(zip(boxes[keep], scores[keep], labels[keep]), key=lambda r: -r[1]):
@@ -156,8 +158,8 @@ def main():
             print("ground truth:", ", ".join(f"{n} {c}" for n, c in zip(names, counts)))
 
     if len(latencies) > 1:
-        print(f"{len(latencies)} samples, mean latency {np.mean(latencies) * 1000:.0f} ms "
-              f"(first {latencies[0] * 1000:.0f} ms)")
+        print(f"{len(latencies)} samples, mean request latency {np.mean(latencies) * 1000:.0f} ms "
+              f"(first {latencies[0] * 1000:.0f} ms), mean time reading inputs {np.mean(prep) * 1000:.0f} ms")
     if args.out:
         os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
         with open(args.out, "wb") as f:
