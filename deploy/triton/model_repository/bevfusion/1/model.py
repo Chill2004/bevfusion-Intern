@@ -7,7 +7,8 @@ Image resize/crop/normalise and voxelisation run here, using the same test
 pipeline as tools/test.py, so results match the offline evaluation.
 
 Outputs, in the LiDAR frame:
-  BOXES   [N, 9]  x, y, z, dx, dy, dz, yaw, vx, vy   (z = box bottom)
+  BOXES   [N, 9]  x, y, z, dx, dy, dz, yaw, vx, vy
+          (z is BEVFusion's "bottom" slot, which holds the box centre: see visualize.py)
   SCORES  [N]
   LABELS  [N]     index into the config's object_classes
 """
@@ -15,6 +16,7 @@ Outputs, in the LiDAR frame:
 import io
 import json
 import os
+import time
 
 import numpy as np
 import torch
@@ -42,6 +44,59 @@ _MATRIX_INPUTS = {
     "LIDAR2IMAGE": "lidar2image",
     "CAMERA2LIDAR": "camera2lidar",
 }
+
+
+class _StageTimer:
+    """Per-request wall time of named stages, for BEVFUSION_PROFILE=1.
+
+    Every mark synchronises CUDA first, so GPU work is charged to the stage
+    that launched it. Synchronising costs a little time, so leave profiling off
+    when measuring end-to-end latency.
+    """
+
+    # model submodules timed with forward hooks: (attribute path, stage name)
+    MODULES = [
+        ("encoders.camera.backbone", "cam_backbone"),
+        ("encoders.camera.neck", "cam_neck"),
+        ("encoders.camera.vtransform", "cam_vtransform"),
+        ("encoders.lidar.voxelize", "lidar_voxelize"),
+        ("encoders.lidar.backbone", "lidar_backbone"),
+        ("fuser", "fuser"),
+        ("decoder.backbone", "decoder_backbone"),
+        ("decoder.neck", "decoder_neck"),
+        ("heads.object", "head"),
+    ]
+
+    def __init__(self, device):
+        self.device = device
+        self.times = {}
+        self._open = {}
+
+    def now(self):
+        torch.cuda.synchronize(self.device)
+        return time.perf_counter()
+
+    def start(self, name):
+        self._open[name] = self.now()
+
+    def stop(self, name):
+        self.times[name] = self.times.get(name, 0.0) + self.now() - self._open.pop(name)
+
+    def attach(self, model):
+        for path, name in self.MODULES:
+            module = model
+            for part in path.split("."):  # getattr also reads ModuleDict keys
+                module = getattr(module, part, None)
+                if module is None:
+                    break
+            if module is None:  # e.g. no LiDAR encoder / fuser in camera-only
+                continue
+            module.register_forward_pre_hook(lambda m, i, n=name: self.start(n))
+            module.register_forward_hook(lambda m, i, o, n=name: self.stop(n))
+
+    def report(self):
+        times, self.times = self.times, {}
+        return {k: round(v * 1000, 2) for k, v in times.items()}
 
 
 class TritonPythonModel:
@@ -97,6 +152,11 @@ class TritonPythonModel:
         self.uses_lidar = "lidar" in cfg.model.encoders and cfg.model.encoders.lidar is not None
         self.num_classes = len(cfg.object_classes)
 
+        self.timer = None
+        if os.environ.get("BEVFUSION_PROFILE") == "1":
+            self.timer = _StageTimer(self.device)
+            self.timer.attach(self.model)
+
         pb_utils.Logger.log_info(
             f"BEVFusion loaded: config={config_path} checkpoint={checkpoint_path} "
             f"lidar={self.uses_lidar} device={self.device}"
@@ -110,7 +170,10 @@ class TritonPythonModel:
             return None if t is None else t.as_numpy()
 
         encoded = tensor("IMAGES").reshape(-1)
+        t0 = time.perf_counter()
         images = [Image.open(io.BytesIO(bytes(b))).convert("RGB") for b in encoded]
+        if self.timer:
+            self.timer.times["decode_jpeg"] = time.perf_counter() - t0
 
         results = {
             "img": images,
@@ -151,22 +214,47 @@ class TritonPythonModel:
     def _infer(self, results):
         from mmcv.parallel import collate, scatter
 
-        data = self.pipeline(results)
+        timer = self.timer
+        if timer is None:
+            data = self.pipeline(results)
+        else:  # time each pipeline step separately
+            data = results
+            for step in self.pipeline.transforms:
+                name = "pipe_" + type(step).__name__
+                t0 = time.perf_counter()
+                data = step(data)
+                timer.times[name] = time.perf_counter() - t0
+
+        if timer:
+            timer.start("collate_scatter")
         data = collate([data], samples_per_gpu=1)
         data = scatter(data, [self.device.index])[0]
+        if timer:
+            timer.stop("collate_scatter")
+            timer.start("model_total")
         out = self.model(return_loss=False, rescale=True, **data)[0]
+        if timer:
+            timer.stop("model_total")
+            timer.start("to_numpy")
 
         boxes = out["boxes_3d"].tensor.cpu().numpy().astype(np.float32)
         scores = out["scores_3d"].cpu().numpy().astype(np.float32)
         labels = out["labels_3d"].cpu().numpy().astype(np.int32)
         keep = scores >= self.score_threshold
+        if timer:
+            timer.stop("to_numpy")
         return boxes[keep].reshape(-1, 9), scores[keep], labels[keep]
 
     def execute(self, requests):
         responses = []
         for request in requests:
             try:
+                t0 = time.perf_counter()
                 boxes, scores, labels = self._infer(self._build_sample(request))
+                if self.timer:
+                    stages = self.timer.report()
+                    stages["execute_total"] = round((time.perf_counter() - t0) * 1000, 2)
+                    pb_utils.Logger.log_info("PROFILE " + json.dumps(stages))
                 responses.append(
                     pb_utils.InferenceResponse(
                         output_tensors=[

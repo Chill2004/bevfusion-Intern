@@ -7,6 +7,56 @@ from torch.nn.modules.utils import _pair
 from .voxel_layer import dynamic_voxelize, hard_voxelize
 
 
+def hard_voxelize_sorted(points, voxel_size, coors_range, max_points, max_voxels):
+    """Hard voxelisation with sort/unique, same output as the deterministic CUDA op.
+
+    The CUDA op (voxelization_cuda.cu) finds each point's voxel by scanning every
+    earlier point, which is O(N^2), and then numbers the voxels in one GPU
+    thread. With 9 merged nuScenes sweeps (~270k points) that took ~280 ms per
+    frame on a GTX 1650 Ti. This version sorts points by voxel instead and
+    reproduces the op's ordering exactly:
+      * voxels are numbered by the index of their first point; only the first
+        max_voxels voxels are kept;
+      * inside a voxel, points keep their input order; only the first
+        max_points are kept;
+      * coordinates are (x, y, z) voxel indices, computed with the same float32
+        arithmetic as the op; points outside coors_range are dropped.
+
+    Returns voxels [M, max_points, C], coors [M, 3] int32, num_points [M] int32.
+    """
+    device = points.device
+    voxel_size = torch.tensor(voxel_size, dtype=torch.float32, device=device)
+    coors_range = torch.tensor(coors_range, dtype=torch.float32, device=device)
+    grid = torch.round((coors_range[3:] - coors_range[:3]) / voxel_size).long()
+
+    coors = torch.floor((points[:, :3].float() - coors_range[:3]) / voxel_size).long()
+    valid = ((coors >= 0) & (coors < grid)).all(dim=1)
+    point_idx = torch.nonzero(valid, as_tuple=True)[0]
+    coors = coors[point_idx]
+
+    # Group points of the same voxel; a stable sort keeps input order inside a group.
+    key = (coors[:, 0] * grid[1] + coors[:, 1]) * grid[2] + coors[:, 2]
+    key, order = torch.sort(key, stable=True)
+    _, group_of, counts = torch.unique_consecutive(key, return_inverse=True, return_counts=True)
+    starts = torch.cumsum(counts, 0) - counts
+    rank_in_voxel = torch.arange(len(key), device=device) - starts[group_of]
+
+    # Number the voxels by their first point's index, as the CUDA op does.
+    first_point = point_idx[order[starts]]
+    kept_groups = torch.argsort(first_point)[:max_voxels]
+    num_voxels = len(kept_groups)
+    voxel_of_group = torch.full((len(counts),), -1, dtype=torch.long, device=device)
+    voxel_of_group[kept_groups] = torch.arange(num_voxels, device=device)
+
+    voxel_of_point = voxel_of_group[group_of]
+    keep = (voxel_of_point >= 0) & (rank_in_voxel < max_points)
+    voxels = points.new_zeros((num_voxels, max_points, points.size(1)))
+    voxels[voxel_of_point[keep], rank_in_voxel[keep]] = points[point_idx[order[keep]]]
+    voxel_coors = coors[order[starts[kept_groups]]].int()
+    num_points = counts[kept_groups].clamp(max=max_points).int()
+    return voxels, voxel_coors, num_points
+
+
 class _Voxelization(Function):
     @staticmethod
     def forward(
@@ -48,6 +98,8 @@ class _Voxelization(Function):
             coors = points.new_zeros(size=(points.size(0), 3), dtype=torch.int)
             dynamic_voxelize(points, coors, voxel_size, coors_range, 3)
             return coors
+        elif points.is_cuda and deterministic:
+            return hard_voxelize_sorted(points, voxel_size, coors_range, max_points, max_voxels)
         else:
             voxels = points.new_zeros(size=(max_voxels, max_points, points.size(1)))
             coors = points.new_zeros(size=(max_voxels, 3), dtype=torch.int)
