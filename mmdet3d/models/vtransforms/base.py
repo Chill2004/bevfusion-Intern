@@ -34,8 +34,11 @@ class BaseTransform(nn.Module):
         dbound: Tuple[float, float, float],
         use_points='lidar', 
         depth_input='scalar',
-        height_expand=True,
-        add_depth_features=True,
+        height_expand=False,
+        add_depth_features=False,
+        # Defaults restored to the pre-radar (#443) behaviour: the released LiDAR
+        # fusion checkpoint expects a 1-channel depth map and unmodified point z.
+        # The radar config (camera+radar/resnet50/dlss.yaml) sets both to true.
     ) -> None:
         super().__init__()
         self.in_channels = in_channels
