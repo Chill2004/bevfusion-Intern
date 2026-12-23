@@ -1,0 +1,85 @@
+name: "bevfusion"
+backend: "python"
+# One sample per request: the model's own batch dimension is not exposed.
+max_batch_size: 0
+
+input [
+  {
+    name: "IMAGES"         # encoded JPEG/PNG bytes, one per camera
+    data_type: TYPE_STRING
+    dims: [ -1 ]
+  },
+  {
+    name: "CAMERA_INTRINSICS"
+    data_type: TYPE_FP32
+    dims: [ -1, 4, 4 ]
+  },
+  {
+    name: "CAMERA2EGO"
+    data_type: TYPE_FP32
+    dims: [ -1, 4, 4 ]
+  },
+  {
+    name: "LIDAR2CAMERA"
+    data_type: TYPE_FP32
+    dims: [ -1, 4, 4 ]
+  },
+  {
+    name: "LIDAR2IMAGE"
+    data_type: TYPE_FP32
+    dims: [ -1, 4, 4 ]
+  },
+  {
+    name: "CAMERA2LIDAR"
+    data_type: TYPE_FP32
+    dims: [ -1, 4, 4 ]
+  },
+  {
+    name: "LIDAR2EGO"
+    data_type: TYPE_FP32
+    dims: [ 4, 4 ]
+  },
+  {
+    name: "POINTS"         # x, y, z, intensity, time lag; sweeps already merged
+    data_type: TYPE_FP32
+    dims: [ -1, 5 ]
+    optional: true         # required only by LiDAR / fusion configs
+  }
+]
+
+output [
+  {
+    name: "BOXES"          # x, y, z, dx, dy, dz, yaw, vx, vy (LiDAR frame)
+    data_type: TYPE_FP32
+    dims: [ -1, 9 ]
+  },
+  {
+    name: "SCORES"
+    data_type: TYPE_FP32
+    dims: [ -1 ]
+  },
+  {
+    name: "LABELS"
+    data_type: TYPE_INT32
+    dims: [ -1 ]
+  }
+]
+
+instance_group [
+  {
+    count: 1
+    kind: KIND_GPU
+  }
+]
+
+# Paths are relative to REPO_ROOT (the repo mounted in the container).
+# Switch to camera-only with:
+#   CONFIG     configs/nuscenes/det/centerhead/lssfpn/camera/256x704/swint/default.yaml
+#   CHECKPOINT pretrained/camera-only-det.pth
+parameters: { key: "REPO_ROOT"       value: { string_value: "/workspace/bevfusion" } }
+parameters: { key: "CONFIG"          value: { string_value: "configs/nuscenes/det/transfusion/secfpn/camera+lidar/swint_v0p075/convfuser.yaml" } }
+parameters: { key: "CHECKPOINT"      value: { string_value: "pretrained/bevfusion-det.pth" } }
+parameters: { key: "SCORE_THRESHOLD" value: { string_value: "0.0" } }
+
+# The Python backend runs model.py with the image's python3 (3.10), where the
+# BEVFusion packages are installed (see deploy/triton/Dockerfile).
