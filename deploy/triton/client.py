@@ -5,7 +5,7 @@ it runs from the Windows dev venv without mmdet3d.
 
     python deploy/triton/client.py --index 0
     python deploy/triton/client.py --index 0 --camera-only   # camera-only model
-    python deploy/triton/client.py --all --out work_dirs/triton_val.pkl
+    python deploy/triton/client.py --all --out result/fusion/triton_val.pkl
 
 Inputs are built exactly like NuScenesDataset.get_data_info and the test
 pipeline's LoadPointsFromFile / LoadPointsFromMultiSweeps (9 sweeps), from the

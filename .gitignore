@@ -140,3 +140,7 @@ runs/*
 # Local checkpoints and run outputs
 pretrained/
 work_dirs/
+
+# Saved evaluation results: keep the logs and pictures, not the regenerable pickles
+!result/**/*.log
+result/**/*.pkl

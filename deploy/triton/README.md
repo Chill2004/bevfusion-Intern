@@ -54,7 +54,7 @@ Send requests. This works from the Windows dev venv:
 
 ```bash
 python deploy/triton/client.py --index 0                      # one sample, prints boxes vs ground truth
-python deploy/triton/client.py --all --out work_dirs/triton_val.pkl
+python deploy/triton/client.py --all --out result/fusion/triton_val.pkl
 python deploy/triton/client.py --index 0 --camera-only        # camera-only server
 ```
 
@@ -63,7 +63,13 @@ Check the served results against the offline metrics. Run this in the BEVFusion 
 ```bash
 python deploy/triton/eval_triton_results.py \
     configs/nuscenes/det/transfusion/secfpn/camera+lidar/swint_v0p075/convfuser.yaml \
-    work_dirs/triton_val.pkl
+    result/fusion/triton_val.pkl
+```
+
+Draw the saved detections on the 6 camera images and a bird's-eye view. This works from the Windows dev venv:
+
+```bash
+python deploy/triton/visualize.py result/fusion/triton_val.pkl --index 0 30 60   # writes result/fusion/vis/sample_XXX.jpg
 ```
 
 ## Results
@@ -80,3 +86,5 @@ Camera-only uses no sweeps, so its Triton results match the offline run exactly.
 **FP16 is off** (`fp16 = None` in `model.py`). On the GTX 1650 Ti, FP16 gives NaN after the LSS view transform.
 
 **Latency** is measured end to end from the client. It includes HTTP transfer of the images and points.
+
+Per-class AP, ground-truth counts and the full logs are in [`result/`](../../result/README.md).
