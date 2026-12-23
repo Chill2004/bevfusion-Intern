@@ -78,10 +78,10 @@ Measured on nuScenes-mini val (81 samples), FP32, GTX 1650 Ti 4 GB.
 
 | Model | Offline `tools/test.py` | Through Triton | Latency per request | GPU memory |
 | --- | --- | --- | --- | --- |
-| Camera+LiDAR fusion | mAP 0.5838 / NDS 0.5848 | mAP 0.5844 / NDS 0.5832 | ~0.88 s (was ~1.2 s) | ~3.9 GB |
-| Camera-only | mAP 0.3349 / NDS 0.3828 | mAP 0.3349 / NDS 0.3828 | ~0.6 s | ~3.2 GB (incl. Triton) |
+| Camera+LiDAR fusion | mAP 0.5838 / NDS 0.5848 | mAP 0.5848 / NDS 0.5834 | ~0.79 s (first version ~1.2 s) | ~3.9 GB |
+| Camera-only | mAP 0.3349 / NDS 0.3828 | mAP 0.3352 / NDS 0.3838 | ~0.46 s | ~3.2 GB (incl. Triton) |
 
-Camera-only uses no sweeps, so its Triton results match the offline run exactly. **Why the fusion numbers differ slightly.** `LoadPointsFromMultiSweeps` picks 9 of the 10 available sweeps at random in `tools/test.py`. `client.py` takes the first 9.
+**Why Triton and offline differ slightly.** The server resizes images on the GPU (see *GPU image preprocessing* below), which moves mAP by less than 0.001. With `IMAGE_PREPROCESS=cpu`, camera-only matches the offline run exactly. Fusion also differs because `LoadPointsFromMultiSweeps` picks 9 of the 10 available sweeps at random in `tools/test.py`, while `client.py` takes the first 9.
 
 **FP16 is off** (`fp16 = None` in `model.py`). On the GTX 1650 Ti, FP16 gives NaN after the LSS view transform.
 
@@ -93,19 +93,27 @@ Set `-e BEVFUSION_PROFILE=1` on `docker run` to log the wall time of every pipel
 
 The table shows fusion, averaged over 78 warm requests with profiling on:
 
-| Stage | Before | After the voxelize rewrite |
-| --- | --- | --- |
-| LiDAR voxelize | 276 ms | 5 ms |
-| LiDAR backbone (sparse conv) | 277 ms | 273 ms |
-| Camera backbone (Swin-T, 6 images) | 189 ms | 189 ms |
-| Camera to BEV (DepthLSS) | 145 ms | 146 ms |
-| Image resize/crop (`ImageAug3D`, PIL) | 85 ms | 82 ms |
-| JPEG decode | 31 ms | 30 ms |
-| Everything else | 130 ms | 130 ms |
-| **Client request** | **1178 ms** | **899 ms** |
+| Stage | First version | + voxelize rewrite | + GPU image preprocessing |
+| --- | --- | --- | --- |
+| LiDAR voxelize | 276 ms | 5 ms | 5 ms |
+| LiDAR backbone (sparse conv) | 277 ms | 273 ms | 272 ms |
+| Camera backbone (Swin-T, 6 images) | 189 ms | 189 ms | 189 ms |
+| Camera to BEV (DepthLSS) | 145 ms | 146 ms | 145 ms |
+| Images: decode, resize, crop, normalise | 122 ms | 118 ms | 33 ms |
+| Everything else | 125 ms | 125 ms | 114 ms |
+| **Client request** | **1178 ms** | **899 ms** | **802 ms** |
+
+With profiling off, a fusion request takes 791 ms and a camera-only request 463 ms (warm mean over 78 requests).
 
 HTTP transfer takes about 45 ms. The raw numbers are in [`result/fusion/profiling/`](../../result/fusion/profiling).
 
 **Voxelize rewrite.** The hard-voxelize CUDA op compares every point with all earlier points (O(N²)). It then numbers the voxels in a single GPU thread. That is slow for the ~270k points of 9 merged sweeps. `hard_voxelize_sorted` in `mmdet3d/ops/voxel/voxelize.py` groups the points by sorting instead and keeps the op's exact ordering. `tools/check_voxelize.py` checks that its output is bit-identical to the op. It passed 60 cases: 10 samples, in file order and shuffled, with both caps exercised. Through Triton, fusion still scores mAP 0.5844 (NDS 0.5832 vs 0.5833). That difference is the same size as the run-to-run noise of the old code, which comes from atomic adds in spconv and bev_pool.
+
+**GPU image preprocessing.** This is `IMAGE_PREPROCESS=gpu`, the default. It is set in `config.pbtxt` or with `-e BEVFUSION_IMAGE_PREPROCESS`. The six JPEGs are still decoded with PIL, so the pixels are identical, but in parallel threads. `gpu_images.py` then resizes them with one batched torch bicubic antialiased resize on the GPU, crops and normalises. This replaces the `ImageAug3D` and `ImageNormalize` steps, which handle one image at a time with PIL on the CPU. `img_aug_matrix` is computed exactly as `ImageAug3D` does it. `tools/check_gpu_images.py` measures the difference from the PIL path:
+- The model input differs by 0.14 of 255 levels on average, max 2. PIL rounds to uint8 between its horizontal and vertical passes.
+- Over 81 samples, fusion moves from mAP 0.5844 / NDS 0.5832 to 0.5848 / 0.5834.
+- Camera-only moves from 0.3349 / 0.3828 to 0.3352 / 0.3838.
+
+nvJPEG (`torchvision.io.decode_jpeg` on CUDA) was tried for decoding. On this GPU it was no faster than PIL, because its Huffman stage runs on the CPU, and it differed from libjpeg by up to ~25 levels at edges. `IMAGE_PREPROCESS=cpu` restores the original PIL steps. Its results match the previous version within run-to-run noise.
 
 Per-class AP, ground-truth counts and the full logs are in [`result/`](../../result/README.md).
