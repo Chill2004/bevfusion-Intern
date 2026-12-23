@@ -2,7 +2,7 @@
 metrics used by tools/test.py, to check that serving matches offline results.
 
 Run inside the BEVFusion image (needs mmdet3d):
-    python deploy/triton/eval_triton_results.py <config> work_dirs/triton_val.pkl
+    python deploy/triton/eval_triton_results.py <config> result/fusion/triton_val.pkl
 """
 
 import argparse
