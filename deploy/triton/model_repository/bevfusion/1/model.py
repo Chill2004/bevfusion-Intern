@@ -4,7 +4,10 @@ Inputs come from one nuScenes-style sample: six camera images (encoded JPEG/PNG
 bytes, in the camera order of the info files), their calibration matrices and,
 optionally, a LiDAR point cloud with sweeps already merged.
 Image resize/crop/normalise and voxelisation run here, using the same test
-pipeline as tools/test.py, so results match the offline evaluation.
+pipeline as tools/test.py, so results match the offline evaluation. By default
+(IMAGE_PREPROCESS=gpu) the images are decoded in parallel threads and resized,
+cropped and normalised on the GPU (gpu_images.py) instead of one by one with
+PIL; IMAGE_PREPROCESS=cpu keeps the PIL steps exactly.
 
 Outputs, in the LiDAR frame:
   BOXES   [N, 9]  x, y, z, dx, dy, dz, yaw, vx, vy
@@ -16,6 +19,7 @@ Outputs, in the LiDAR frame:
 import io
 import json
 import os
+import sys
 import time
 
 import numpy as np
@@ -131,6 +135,11 @@ class TritonPythonModel:
         cfg.fp16 = None
         cfg.model.pretrained = None
         cfg.model.train_cfg = None
+        # The checkpoint holds every weight: skip downloading Swin-T's ImageNet
+        # init (109 MB), so a fresh container starts without internet.
+        camera_cfg = (cfg.model.get("encoders") or {}).get("camera")
+        if camera_cfg and camera_cfg.get("backbone"):
+            camera_cfg.backbone.init_cfg = None
 
         self.device = torch.device("cuda", int(args["model_instance_device_id"]))
         torch.cuda.set_device(self.device)
@@ -138,9 +147,22 @@ class TritonPythonModel:
         load_checkpoint(model, checkpoint_path, map_location="cpu")
         self.model = model.to(self.device).eval()
 
+        # gpu_images.py and tta.py sit next to this file.
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+        self.gpu_images = None
+        if param("IMAGE_PREPROCESS", "gpu") == "gpu":
+            from gpu_images import GpuImagePreprocessor
+
+            by_type = {step["type"]: step for step in cfg.data.test.pipeline}
+            self.gpu_images = GpuImagePreprocessor(by_type["ImageAug3D"], by_type["ImageNormalize"], self.device)
+            gpu_steps = {"ImageAug3D", "ImageNormalize"}
+        else:
+            gpu_steps = set()
+
         steps = []
         for step in cfg.data.test.pipeline:
-            if step["type"] in _SKIP_STEPS:
+            if step["type"] in _SKIP_STEPS or step["type"] in gpu_steps:
                 continue
             step = dict(step)
             if step["type"] == "Collect3D":
@@ -152,6 +174,16 @@ class TritonPythonModel:
         self.uses_lidar = "lidar" in cfg.model.encoders and cfg.model.encoders.lidar is not None
         self.num_classes = len(cfg.object_classes)
 
+        import tta
+
+        self.tta = tta
+        self.tta_passes = tta.parse_passes(param("TTA", "none"))
+        self.class_names = list(cfg.object_classes)
+        self.camera_cache = None
+        if self.tta_passes and "camera" in cfg.model.encoders:
+            camera = self.model.encoders.camera
+            self.camera_cache = tta.CameraFeatureCache([camera.backbone, camera.neck])
+
         self.timer = None
         if os.environ.get("BEVFUSION_PROFILE") == "1":
             self.timer = _StageTimer(self.device)
@@ -159,7 +191,9 @@ class TritonPythonModel:
 
         pb_utils.Logger.log_info(
             f"BEVFusion loaded: config={config_path} checkpoint={checkpoint_path} "
-            f"lidar={self.uses_lidar} device={self.device}"
+            f"lidar={self.uses_lidar} device={self.device} "
+            f"image_preprocess={'gpu' if self.gpu_images else 'cpu'} "
+            f"tta={','.join(self.tta_passes) or 'none'}"
         )
 
     def _build_sample(self, request):
@@ -170,16 +204,23 @@ class TritonPythonModel:
             return None if t is None else t.as_numpy()
 
         encoded = tensor("IMAGES").reshape(-1)
-        t0 = time.perf_counter()
-        images = [Image.open(io.BytesIO(bytes(b))).convert("RGB") for b in encoded]
-        if self.timer:
-            self.timer.times["decode_jpeg"] = time.perf_counter() - t0
+        timer = self.timer
+        if timer:
+            timer.start("decode_jpeg")
+        if self.gpu_images:
+            images = self.gpu_images.decode(encoded)
+            size = (images[0].shape[-1], images[0].shape[-2])  # (W, H), like PIL's .size
+        else:
+            images = [Image.open(io.BytesIO(bytes(b))).convert("RGB") for b in encoded]
+            size = images[0].size
+        if timer:
+            timer.stop("decode_jpeg")
 
         results = {
             "img": images,
-            "img_shape": images[0].size,
-            "ori_shape": images[0].size,
-            "pad_shape": images[0].size,
+            "img_shape": size,
+            "ori_shape": size,
+            "pad_shape": size,
             "scale_factor": 1.0,
             "lidar2ego": tensor("LIDAR2EGO").astype(np.float32).reshape(4, 4),
             "timestamp": 0,
@@ -208,6 +249,15 @@ class TritonPythonModel:
             points = np.zeros((1, 5), dtype=np.float32)
         points = points.astype(np.float32).reshape(-1, 5)
         results["points"] = LiDARPoints(points, points_dim=5)
+
+        if self.gpu_images:  # replaces the ImageAug3D and ImageNormalize steps
+            if timer:
+                timer.start("image_resize_normalize")
+            results["img"], results["img_aug_matrix"] = self.gpu_images.transform(images)
+            results["img_norm_cfg"] = dict(mean=self.gpu_images.mean.flatten().tolist(),
+                                           std=self.gpu_images.std.flatten().tolist())
+            if timer:
+                timer.stop("image_resize_normalize")
         return results
 
     @torch.no_grad()
@@ -232,18 +282,37 @@ class TritonPythonModel:
         if timer:
             timer.stop("collate_scatter")
             timer.start("model_total")
-        out = self.model(return_loss=False, rescale=True, **data)[0]
+        if not self.tta_passes:
+            boxes, scores, labels = self._run(data)
+        else:
+            if self.camera_cache:
+                self.camera_cache.start_request()
+            passes = []
+            for i, name in enumerate(self.tta_passes):
+                passes.append(self._run(self.tta.flip_inputs(data, name), name))
+                if self.camera_cache and i == 0:
+                    self.camera_cache.reuse_from_now()
+            if timer:
+                timer.start("tta_merge")
+            boxes, scores, labels = self.tta.merge(passes, self.class_names)
+            if timer:
+                timer.stop("tta_merge")
         if timer:
             timer.stop("model_total")
-            timer.start("to_numpy")
 
-        boxes = out["boxes_3d"].tensor.cpu().numpy().astype(np.float32)
-        scores = out["scores_3d"].cpu().numpy().astype(np.float32)
-        labels = out["labels_3d"].cpu().numpy().astype(np.int32)
         keep = scores >= self.score_threshold
-        if timer:
-            timer.stop("to_numpy")
         return boxes[keep].reshape(-1, 9), scores[keep], labels[keep]
+
+    def _run(self, data, tta_pass=None):
+        out = self.model(return_loss=False, rescale=True, **data)[0]
+        boxes = out["boxes_3d"]
+        if tta_pass is not None:
+            boxes = self.tta.unflip_boxes(boxes, tta_pass)
+        return (
+            boxes.tensor.cpu().numpy().astype(np.float32),
+            out["scores_3d"].cpu().numpy().astype(np.float32),
+            out["labels_3d"].cpu().numpy().astype(np.int32),
+        )
 
     def execute(self, requests):
         responses = []
