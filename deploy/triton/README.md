@@ -117,3 +117,43 @@ HTTP transfer takes about 45 ms. The raw numbers are in [`result/fusion/profilin
 nvJPEG (`torchvision.io.decode_jpeg` on CUDA) was tried for decoding. On this GPU it was no faster than PIL, because its Huffman stage runs on the CPU, and it differed from libjpeg by up to ~25 levels at edges. `IMAGE_PREPROCESS=cpu` restores the original PIL steps. Its results match the previous version within run-to-run noise.
 
 Per-class AP, ground-truth counts and the full logs are in [`result/`](../../result/README.md).
+
+## Test-time augmentation (flip TTA)
+
+Set `TTA` in `config.pbtxt` or with `-e BEVFUSION_TTA=...` on `docker run`. The default is `none`.
+
+- `flip` runs four passes: `none,h,v,hv`.
+- You can also give a comma list of passes. `h` negates y and `v` negates x, as `RandomFlip3D` does at training time.
+
+Each pass works like this (`tta.py`):
+
+1. It mirrors the LiDAR points.
+2. It left-multiplies `lidar_aug_matrix` by the same flip, as `RandomFlip3D` does. The camera images stay as they are. The view transform uses that matrix to place camera features, and to project points for the depth input, in the flipped BEV frame.
+3. It runs the model and flips the predicted boxes back with `LiDARInstance3DBoxes.flip`, which also handles yaw and velocity.
+
+**Feature cache.** The images are the same in every pass, so Swin-T and the FPN run only in the first pass. Later passes reuse their output.
+
+**Merging the passes.** Boxes of a class whose centres are closer than a per-class radius form one cluster. The radius is 0.4 m for pedestrians and cones, 1 m for cars and 2 m for buses and trailers.
+- The cluster's box is the score-weighted mean of its members. Yaw is a weighted circular mean after aligning each member to the best box's heading.
+- Its score is the mean over passes of each pass's best score in the cluster. A pass without a box there counts as 0.
+
+Fusion results on nuScenes-mini val (81 samples) through Triton, with profiling off:
+
+| TTA | mAP | NDS | Request latency |
+| --- | --- | --- | --- |
+| `none` (default) | 0.5848 | 0.5834 | 791 ms |
+| `none,none` (control: merging, no flip) | 0.5843 | 0.5832 | 1257 ms |
+| `none,v` | 0.5911 | 0.5897 | 1268 ms |
+| `none,h` | 0.5936 | 0.5918 | 1286 ms |
+| `flip` (4 passes) | **0.5961** | **0.5955** | 2237 ms |
+
+The control matches the baseline. So the gain comes from the flips, not from the merging, and the feature cache does not change the result.
+
+With four passes:
+- mAOE drops from 0.477 to 0.441.
+- Truck AP rises from 0.814 to 0.862 and motorcycle from 0.730 to 0.813.
+- Traffic cone falls from 0.905 to 0.870. There are only 37 cones in mini val.
+
+**Caveat.** Mini val is only 2 scenes. Treat these numbers as a sign that flip TTA helps, not as a measured gain. Each extra pass adds about 0.5 s on a GTX 1650, mostly LiDAR sparse conv and DepthLSS.
+
+Logs and result pickles are in [`result/fusion/tta/`](../../result/fusion/tta).

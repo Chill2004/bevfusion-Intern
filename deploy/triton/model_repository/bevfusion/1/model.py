@@ -135,6 +135,11 @@ class TritonPythonModel:
         cfg.fp16 = None
         cfg.model.pretrained = None
         cfg.model.train_cfg = None
+        # The checkpoint holds every weight: skip downloading Swin-T's ImageNet
+        # init (109 MB), so a fresh container starts without internet.
+        camera_cfg = (cfg.model.get("encoders") or {}).get("camera")
+        if camera_cfg and camera_cfg.get("backbone"):
+            camera_cfg.backbone.init_cfg = None
 
         self.device = torch.device("cuda", int(args["model_instance_device_id"]))
         torch.cuda.set_device(self.device)
@@ -142,9 +147,11 @@ class TritonPythonModel:
         load_checkpoint(model, checkpoint_path, map_location="cpu")
         self.model = model.to(self.device).eval()
 
+        # gpu_images.py and tta.py sit next to this file.
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
         self.gpu_images = None
         if param("IMAGE_PREPROCESS", "gpu") == "gpu":
-            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
             from gpu_images import GpuImagePreprocessor
 
             by_type = {step["type"]: step for step in cfg.data.test.pipeline}
@@ -167,6 +174,16 @@ class TritonPythonModel:
         self.uses_lidar = "lidar" in cfg.model.encoders and cfg.model.encoders.lidar is not None
         self.num_classes = len(cfg.object_classes)
 
+        import tta
+
+        self.tta = tta
+        self.tta_passes = tta.parse_passes(param("TTA", "none"))
+        self.class_names = list(cfg.object_classes)
+        self.camera_cache = None
+        if self.tta_passes and "camera" in cfg.model.encoders:
+            camera = self.model.encoders.camera
+            self.camera_cache = tta.CameraFeatureCache([camera.backbone, camera.neck])
+
         self.timer = None
         if os.environ.get("BEVFUSION_PROFILE") == "1":
             self.timer = _StageTimer(self.device)
@@ -175,7 +192,8 @@ class TritonPythonModel:
         pb_utils.Logger.log_info(
             f"BEVFusion loaded: config={config_path} checkpoint={checkpoint_path} "
             f"lidar={self.uses_lidar} device={self.device} "
-            f"image_preprocess={'gpu' if self.gpu_images else 'cpu'}"
+            f"image_preprocess={'gpu' if self.gpu_images else 'cpu'} "
+            f"tta={','.join(self.tta_passes) or 'none'}"
         )
 
     def _build_sample(self, request):
@@ -264,18 +282,37 @@ class TritonPythonModel:
         if timer:
             timer.stop("collate_scatter")
             timer.start("model_total")
-        out = self.model(return_loss=False, rescale=True, **data)[0]
+        if not self.tta_passes:
+            boxes, scores, labels = self._run(data)
+        else:
+            if self.camera_cache:
+                self.camera_cache.start_request()
+            passes = []
+            for i, name in enumerate(self.tta_passes):
+                passes.append(self._run(self.tta.flip_inputs(data, name), name))
+                if self.camera_cache and i == 0:
+                    self.camera_cache.reuse_from_now()
+            if timer:
+                timer.start("tta_merge")
+            boxes, scores, labels = self.tta.merge(passes, self.class_names)
+            if timer:
+                timer.stop("tta_merge")
         if timer:
             timer.stop("model_total")
-            timer.start("to_numpy")
 
-        boxes = out["boxes_3d"].tensor.cpu().numpy().astype(np.float32)
-        scores = out["scores_3d"].cpu().numpy().astype(np.float32)
-        labels = out["labels_3d"].cpu().numpy().astype(np.int32)
         keep = scores >= self.score_threshold
-        if timer:
-            timer.stop("to_numpy")
         return boxes[keep].reshape(-1, 9), scores[keep], labels[keep]
+
+    def _run(self, data, tta_pass=None):
+        out = self.model(return_loss=False, rescale=True, **data)[0]
+        boxes = out["boxes_3d"]
+        if tta_pass is not None:
+            boxes = self.tta.unflip_boxes(boxes, tta_pass)
+        return (
+            boxes.tensor.cpu().numpy().astype(np.float32),
+            out["scores_3d"].cpu().numpy().astype(np.float32),
+            out["labels_3d"].cpu().numpy().astype(np.int32),
+        )
 
     def execute(self, requests):
         responses = []
