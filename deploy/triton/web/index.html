@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BEVFusion demo · nuScenes-mini</title>
+<style>
+  :root {
+    --bg: #0f1216; --panel: #171b21; --line: #262c35; --text: #e6e9ee; --muted: #8b95a3;
+    --accent: #4c9aff; --ok: #3fb950; --bad: #f85149;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; align-items: center; gap: 16px; padding: 12px 20px;
+           border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  header .sub { color: var(--muted); }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+          background: var(--panel); border: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); }
+  .spacer { flex: 1; }
+
+  .controls { display: flex; align-items: center; gap: 14px; padding: 12px 20px; flex-wrap: wrap;
+              border-bottom: 1px solid var(--line); }
+  .group { display: flex; align-items: center; gap: 6px; }
+  label { color: var(--muted); }
+  select, input[type=number], button {
+    background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+    padding: 5px 9px; font: inherit; }
+  input[type=number] { width: 64px; }
+  button { cursor: pointer; } button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  input[type=range] { width: 160px; accent-color: var(--accent); }
+  .val { font-variant-numeric: tabular-nums; min-width: 34px; display: inline-block; }
+
+  .stats { display: grid; grid-template-columns: repeat(4, minmax(140px, 1fr)); gap: 12px; padding: 14px 20px 0; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
+  .stat .k { color: var(--muted); font-size: 12px; }
+  .stat .v { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .stat .v small { font-size: 13px; color: var(--muted); font-weight: 400; }
+
+  main { padding: 14px 20px 24px; display: grid; gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; position: relative; }
+  .card h2 { font-size: 13px; font-weight: 600; margin: 0; padding: 9px 14px; border-bottom: 1px solid var(--line);
+             color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .card img { display: block; width: 100%; height: auto; background: #000; min-height: 120px; }
+  .row { display: grid; grid-template-columns: minmax(300px, 520px) 1fr; gap: 14px; align-items: start; }
+  .tables { display: grid; gap: 14px; }
+
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 12px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; position: sticky; top: 0; background: var(--panel); }
+  th:first-child, td:first-child { text-align: left; }
+  .scroll { max-height: 360px; overflow: auto; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 7px; vertical-align: -1px; }
+  .yes { color: var(--ok); } .no { color: var(--muted); }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 10px 14px; color: var(--muted); font-size: 12px; }
+  .overlay { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+             background: rgba(15, 18, 22, .55); color: var(--text); font-weight: 500; }
+  .loading .overlay { display: flex; }
+  .error { margin: 14px 20px 0; padding: 10px 14px; border: 1px solid var(--bad); border-radius: 8px;
+           color: #ffb3ad; background: rgba(248, 81, 73, .08); display: none; white-space: pre-wrap; }
+  .hint { color: var(--muted); font-size: 12px; }
+  @media (max-width: 900px) { .row { grid-template-columns: 1fr; } .stats { grid-template-columns: repeat(2, 1fr); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>BEVFusion demo</h1>
+  <span class="sub">nuScenes-mini · camera + LiDAR · Triton Inference Server</span>
+  <span class="spacer"></span>
+  <span class="pill"><span class="dot" id="dot"></span><span id="status">Đang kết nối Triton…</span></span>
+  <span class="pill" id="model" hidden></span>
+</header>
+
+<div class="controls">
+  <div class="group">
+    <label for="split">Tập</label>
+    <select id="split"></select>
+  </div>
+  <div class="group">
+    <label for="index">Mẫu</label>
+    <button id="prev" title="Mẫu trước (←)">◀</button>
+    <input id="index" type="number" min="0" value="0">
+    <span class="hint" id="count"></span>
+    <button id="next" title="Mẫu sau (→)">▶</button>
+  </div>
+  <div class="group">
+    <label for="score">Ngưỡng score</label>
+    <input id="score" type="range" min="0.05" max="0.9" step="0.05" value="0.3">
+    <span class="val" id="scoreVal">0.30</span>
+  </div>
+  <div class="group">
+    <button id="rerun" title="Gửi lại mẫu này lên Triton, bỏ qua kết quả đã lưu">Chạy lại</button>
+    <button id="play" class="primary" title="Tự động chạy lần lượt các mẫu">▶ Tự chạy</button>
+  </div>
+  <span class="hint" id="gtInfo"></span>
+</div>
+
+<div class="error" id="error"></div>
+
+<div class="stats">
+  <div class="stat"><div class="k">Thời gian Triton xử lý</div><div class="v" id="sInfer">–</div></div>
+  <div class="stat"><div class="k">Đọc ảnh + LiDAR phía client</div><div class="v" id="sRead">–</div></div>
+  <div class="stat"><div class="k">Box dự đoán (≥ ngưỡng)</div><div class="v" id="sBoxes">–</div></div>
+  <div class="stat"><div class="k">Khớp ground truth (≤ 2 m)</div><div class="v" id="sMatch">–</div></div>
+</div>
+
+<main>
+  <div class="card" id="camCard">
+    <h2>6 camera · box màu là dự đoán, box trắng là ground truth</h2>
+    <img id="cams" alt="Detections drawn on the 6 camera images">
+    <div class="legend" id="legend"></div>
+    <div class="overlay">Đang gửi lên Triton…</div>
+  </div>
+  <div class="row">
+    <div class="card" id="bevCard">
+      <h2>Nhìn từ trên xuống (BEV, ±54 m)</h2>
+      <img id="bev" alt="Bird's-eye view with LiDAR points and boxes">
+      <div class="legend">Chấm đỏ ở giữa là xe, phía trước hướng lên trên. Vạch trong box chỉ hướng của vật.</div>
+      <div class="overlay">Đang vẽ…</div>
+    </div>
+    <div class="tables">
+      <div class="card">
+        <h2>Theo lớp</h2>
+        <table><thead><tr><th>Lớp</th><th>Ground truth</th><th>Dự đoán</th><th>Khớp</th></tr></thead>
+          <tbody id="perClass"></tbody></table>
+      </div>
+      <div class="card">
+        <h2>Danh sách box dự đoán</h2>
+        <div class="scroll">
+          <table><thead><tr><th>Lớp</th><th>Score</th><th>Cách xe (m)</th><th>x, y (m)</th>
+            <th>Rộng × dài × cao (m)</th><th>Tốc độ (m/s)</th><th>Khớp GT</th></tr></thead>
+            <tbody id="dets"></tbody></table>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const state = { split: "val", index: 0, score: 0.3, counts: {}, samples: [], playing: false, seq: 0 };
+
+async function getJSON(url) {
+  const r = await fetch(url);
+  const body = await r.json();
+  if (!r.ok || body.error) throw new Error(body.error || r.statusText);
+  return body;
+}
+
+function showError(msg) { $("error").textContent = msg || ""; $("error").style.display = msg ? "block" : "none"; }
+
+async function loadStatus() {
+  try {
+    const s = await getJSON("/api/status");
+    $("dot").className = "dot " + (s.ready ? "ok" : "bad");
+    $("status").textContent = s.ready ? `Triton sẵn sàng (${s.url})` : `Triton chưa sẵn sàng (${s.url})`;
+    if (s.ready) {
+      const ckpt = (s.checkpoint || "").split("/").pop();
+      $("model").hidden = false;
+      $("model").textContent = `model ${s.model}${ckpt ? " · " + ckpt : ""} · TTA ${s.tta || "none"}`;
+    }
+    if (!s.ready && s.error) showError("Không kết nối được Triton. Hãy khởi động container bevfusion-triton (xem deploy/triton/README.md).\n" + s.error);
+    if (s.splits && !Object.keys(state.counts).length) {
+      state.counts = s.splits;
+      $("split").innerHTML = Object.entries(s.splits)
+        .map(([k, n]) => `<option value="${k}">${k === "val" ? "val (model chưa thấy)" : "train (model đã học)"} · ${n} mẫu</option>`).join("");
+      $("split").value = state.split;
+    }
+    return s.ready;
+  } catch (e) {
+    $("dot").className = "dot bad"; $("status").textContent = "Không kết nối được server demo";
+    return false;
+  }
+}
+
+async function loadSamples() {
+  state.samples = await getJSON(`/api/samples?split=${state.split}`);
+  const n = state.samples.length;
+  $("index").max = n - 1;
+  $("count").textContent = `/ ${n - 1}`;
+}
+
+function imgLoaded(img) {
+  return new Promise(res => { if (img.complete && img.naturalWidth) res(); img.onload = img.onerror = () => res(); });
+}
+
+async function run(force = false) {
+  const seq = ++state.seq;
+  const { split, index, score } = state;
+  $("index").value = index;
+  const s = state.samples[index];
+  if (s) {
+    const parts = Object.entries(s.classes).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`);
+    $("gtInfo").textContent = `Ground truth: ${s.gt} vật${parts.length ? " (" + parts.join(", ") + ")" : ""}`;
+  }
+  $("camCard").classList.add("loading"); $("bevCard").classList.add("loading");
+  showError("");
+  try {
+    const r = await getJSON(`/api/detect?split=${split}&index=${index}&score=${score}${force ? "&force=1" : ""}`);
+    if (seq !== state.seq) return;  // a newer request superseded this one
+    render(r);
+    const q = `split=${split}&index=${index}&score=${score}&t=${Date.now()}`;
+    $("cams").src = `/api/render?view=cams&${q}`;
+    $("bev").src = `/api/render?view=bev&${q}`;
+    await Promise.all([imgLoaded($("cams")), imgLoaded($("bev"))]);
+  } catch (e) {
+    if (seq === state.seq) { showError(e.message); stopPlay(); }
+  } finally {
+    if (seq === state.seq) { $("camCard").classList.remove("loading"); $("bevCard").classList.remove("loading"); }
+  }
+  if (state.playing && seq === state.seq) setTimeout(() => state.playing && step(1), 400);
+}
+
+function render(r) {
+  $("sInfer").innerHTML = `${r.infer_ms} <small>ms</small>`;
+  $("sRead").innerHTML = `${r.read_ms} <small>ms</small>`;
+  $("sBoxes").innerHTML = `${r.detections.length} <small>/ ${r.n_boxes} box</small>`;
+  const gt = r.per_class.reduce((a, c) => a + c.gt, 0), m = r.per_class.reduce((a, c) => a + c.match, 0);
+  $("sMatch").innerHTML = `${m} <small>/ ${gt} vật thật</small>`;
+  const sw = c => `<span class="sw" style="background:${r.colors[c]}"></span>${c}`;
+  $("perClass").innerHTML = r.per_class.map(c =>
+    `<tr><td>${sw(c.cls)}</td><td>${c.gt}</td><td>${c.pred}</td><td>${c.match}</td></tr>`).join("")
+    || `<tr><td colspan="4" class="no">Không có vật thể</td></tr>`;
+  $("dets").innerHTML = r.detections.map(d =>
+    `<tr><td>${sw(d.cls)}</td><td>${d.score.toFixed(2)}</td><td>${d.dist}</td><td>${d.x}, ${d.y}</td>` +
+    `<td>${d.size.join(" × ")}</td><td>${d.speed}</td><td class="${d.match ? "yes" : "no"}">${d.match ? "có" : "không"}</td></tr>`).join("")
+    || `<tr><td colspan="7" class="no">Không có box nào trên ngưỡng</td></tr>`;
+  $("legend").innerHTML = Object.entries(r.colors).map(([c, col]) =>
+    `<span><span class="sw" style="background:${col}"></span>${c}</span>`).join("") +
+    `<span><span class="sw" style="background:#fff"></span>ground truth</span>`;
+}
+
+function step(d) {
+  const n = state.samples.length;
+  if (!n) return;
+  state.index = (state.index + d + n) % n;
+  run();
+}
+function stopPlay() { state.playing = false; $("play").textContent = "▶ Tự chạy"; }
+
+$("prev").onclick = () => { stopPlay(); step(-1); };
+$("next").onclick = () => { stopPlay(); step(1); };
+$("rerun").onclick = () => run(true);
+$("play").onclick = () => {
+  state.playing = !state.playing;
+  $("play").textContent = state.playing ? "❚❚ Dừng" : "▶ Tự chạy";
+  if (state.playing) step(1);
+};
+$("index").onchange = () => {
+  const v = Math.max(0, Math.min(state.samples.length - 1, parseInt($("index").value || "0", 10)));
+  stopPlay(); state.index = v; run();
+};
+let scoreTimer;
+$("score").oninput = () => {
+  state.score = parseFloat($("score").value);
+  $("scoreVal").textContent = state.score.toFixed(2);
+  clearTimeout(scoreTimer); scoreTimer = setTimeout(() => run(), 250);
+};
+$("split").onchange = async () => {
+  stopPlay(); state.split = $("split").value; state.index = 0;
+  await loadSamples(); run();
+};
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" && e.target.type === "number") return;
+  if (e.key === "ArrowLeft") { stopPlay(); step(-1); }
+  if (e.key === "ArrowRight") { stopPlay(); step(1); }
+});
+
+(async () => {
+  const ready = await loadStatus();
+  await loadSamples();
+  if (ready) run();
+  setInterval(loadStatus, 15000);
+})();
+</script>
+</body>
+</html>
