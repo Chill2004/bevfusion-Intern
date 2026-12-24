@@ -82,6 +82,9 @@ parameters: { key: "CHECKPOINT"      value: { string_value: "pretrained/bevfusio
 parameters: { key: "SCORE_THRESHOLD" value: { string_value: "0.0" } }
 # "gpu": threaded PIL decode + resize/crop/normalise on the GPU (gpu_images.py); "cpu": PIL only, as tools/test.py
 parameters: { key: "IMAGE_PREPROCESS" value: { string_value: "gpu" } }
+# Test-time augmentation (tta.py): "none", "flip" (all of none,h,v,hv) or a comma list.
+# Each pass mirrors the BEV scene, runs the model and the boxes are merged.
+parameters: { key: "TTA" value: { string_value: "none" } }
 
 # The Python backend runs model.py with the image's python3 (3.10), where the
 # BEVFusion packages are installed (see deploy/triton/Dockerfile).
