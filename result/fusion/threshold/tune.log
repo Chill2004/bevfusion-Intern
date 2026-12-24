@@ -1,0 +1,21 @@
+81 samples, 2 scenes, match distance 2.0 m
+
+Chosen on all samples (optimistic):
+  fixed 0.3      precision 0.944  recall 0.822  F1 0.879
+  global 0.2     precision 0.893  recall 0.884  F1 0.888
+  per class      precision 0.912  recall 0.879  F1 0.895
+
+class                    GT    thr   prec  recall     F1   at 0.3: prec / recall / F1
+car                    1921   0.20  0.928   0.914  0.921   0.959 / 0.856 / 0.905
+truck                    95   0.16  0.890   0.684  0.774   0.924 / 0.642 / 0.758
+bus                      33   0.11  1.000   1.000  1.000   1.000 / 1.000 / 1.000
+motorcycle              212   0.11  0.974   0.712  0.823   0.976 / 0.585 / 0.732
+bicycle                  36   0.33  0.900   0.500  0.643   0.783 / 0.500 / 0.610
+pedestrian             1060   0.25  0.876   0.875  0.876   0.916 / 0.835 / 0.874
+traffic_cone             36   0.23  0.857   0.833  0.845   0.889 / 0.667 / 0.762
+
+Cross-validated by scene (tune on the other scenes, score on the held-out one):
+  held-out scene 0 (40 samples): F1 fixed 0.866 | global 0.19 0.864 | per class 0.856
+  held-out scene 1 (41 samples): F1 fixed 0.889 | global 0.25 0.898 | per class 0.901
+
+wrote result/fusion/threshold/thresholds.json

@@ -36,7 +36,11 @@ h2{font-size:20px;line-height:1.2;margin:0 0 10px;font-weight:600}
 button,input[type=number]{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;min-height:44px;padding:0 14px}
 button{cursor:pointer}button:hover{border-color:var(--blue)}button:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:1px}
 input[type=number]{width:76px}
-input[type=range]{width:170px;accent-color:var(--red);min-height:44px}
+input[type=range]{-webkit-appearance:none;appearance:none;width:170px;min-height:44px;background:transparent;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:#9aa2ae}
+input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:#9aa2ae}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;margin-top:-8px;border-radius:50%;background:#c1121f;border:3px solid #fff;box-shadow:0 0 0 1px #c1121f}
+input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:#c1121f;border:3px solid #fff;box-shadow:0 0 0 1px #c1121f}
 .play{background:var(--red);border-color:var(--red);color:#fff}
 .muted{color:var(--muted)}
 .num{font-variant-numeric:tabular-nums}
@@ -87,8 +91,9 @@ a{color:var(--blue)}
       </div>
       <div class="grp">
         <label for="thr" class="muted">Ngưỡng score</label>
-        <input id="thr" type="range" min="0.1" max="0.9" step="0.05" value="0.3">
-        <span class="num" id="thrv">0.30</span>
+        <input id="thr" type="range" min="0.1" max="0.9" step="0.05" value="0.25">
+        <span class="num" id="thrv">0.25</span>
+        <button id="thrReset" title="Về ngưỡng gợi ý của model đang chọn">Gợi ý: <span id="thrHint">0.25</span></button>
       </div>
       <button id="play" class="play">Tự chạy</button>
       <span class="muted" id="status">Đang tải dữ liệu…</span>
@@ -120,7 +125,7 @@ a{color:var(--blue)}
 <footer class="band">
   <div class="wrap notes">
     <p><b>Cách tạo.</b> Mỗi mẫu gồm 6 ảnh camera và point cloud LiDAR được gửi tới model BEVFusion trên Triton 24.05 (Python backend, FP32). Checkpoint là bản tác giả đã train sẵn trên nuScenes đầy đủ. Box được lưu lại rồi vẽ trên trang này, nên trang không cần server.</p>
-    <p><b>Cách đọc.</b> Một box "khớp" khi cùng lớp với một vật thật và tâm cách nhau không quá 2 m. Đây là cách đếm để nhìn cho dễ, không phải mAP; mAP và NDS ở trên là số đánh giá chính thức của nuScenes trên cả 81 mẫu.</p>
+    <p><b>Cách đọc.</b> Một box "khớp" khi cùng lớp với một vật thật và tâm cách nhau không quá 2 m. Đây là cách đếm để nhìn cho dễ, không phải mAP; mAP và NDS ở trên là số đánh giá chính thức của nuScenes trên cả 81 mẫu. Ngưỡng gợi ý (0.25 cho fusion, 0.35 cho chỉ camera) là mức cho F1 cao nhất theo cách đếm này, đã kiểm chéo giữa 2 scene.</p>
     <p><b>Giới hạn.</b> Mini val chỉ có 2 scene và không có trailer, construction vehicle hay barrier. Dữ liệu: <a href="https://www.nuscenes.org/">nuScenes-mini</a> (Motional), giấy phép CC BY-NC-SA 4.0, chỉ dùng phi thương mại. Code: <a href="https://github.com/Chill2004/bevfusion-Intern">Chill2004/bevfusion-Intern</a>.</p>
   </div>
 </footer>
@@ -128,9 +133,9 @@ a{color:var(--blue)}
 <script>
 {
 const MODELS = {
-  "fusion": {name: "Fusion (camera + LiDAR)", map: 0.5848, nds: 0.5834, ms: 791},
-  "camera-only": {name: "Chỉ camera", map: 0.3352, nds: 0.3838, ms: 463},
-  "fusion-tta": {name: "Fusion + TTA lật 4 lần", map: 0.5961, nds: 0.5955, ms: 2237},
+  "fusion": {name: "Fusion (camera + LiDAR)", map: 0.5848, nds: 0.5834, ms: 791, thr: 0.25},
+  "camera-only": {name: "Chỉ camera", map: 0.3352, nds: 0.3838, ms: 463, thr: 0.35},
+  "fusion-tta": {name: "Fusion + TTA lật 4 lần", map: 0.5961, nds: 0.5955, ms: 2237, thr: 0.25},
 };
 const COLORS = ["#ffa500", "#ff2020", "#9a9a00", "#ff00ff", "#a040c0", "#9a9a9a", "#00e5ff", "#00e000", "#2f8cff", "#ffff00"];
 const NAMES_VI = {car: "ô tô", truck: "xe tải", construction_vehicle: "xe công trình", bus: "xe buýt", trailer: "rơ-moóc",
@@ -138,7 +143,7 @@ const NAMES_VI = {car: "ô tô", truck: "xe tải", construction_vehicle: "xe c�
 const MATCH = 2.0;
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-const st = {data: null, model: "fusion", idx: 30, thr: 0.3, playing: false, img: null, cache: new Map()};
+const st = {data: null, model: "fusion", idx: 30, thr: 0.25, playing: false, img: null, cache: new Map()};
 
 // --- geometry, as in deploy/triton/visualize.py (nuScenes Box) --------------------
 function corners(b) {  // b = [x, y, z, w, l, h, yaw, ...] -> 8 corners [x, y, z]
@@ -190,8 +195,8 @@ function drawBox3d(ctx, uv) {
 }
 
 function draw() {
+  if (!st.data || !st.img) return;  // still loading
   const d = st.data, s = d.samples[st.idx], img = st.img;
-  if (!img) return;
   const [W, H] = d.meta.cam_size, B = d.meta.bev_size, R = d.meta.bev_range, sc = B / (2 * R);
   const preds = (s.pred[st.model] || []).filter(p => p[1] >= st.thr).sort((a, b) => b[1] - a[1]);
   const {hit, used} = match(preds, s.gt);
@@ -275,7 +280,8 @@ function renderModels() {
     `<button class="model" data-k="${k}" aria-pressed="${k === st.model}"><span class="n">${esc(m.name)}</span>` +
     `<span class="f"><span><strong class="k">${m.map.toFixed(3)}</strong>mAP</span><span><strong>${m.nds.toFixed(3)}</strong>NDS</span>` +
     `<span><strong>${(m.ms / 1000).toFixed(2)} s</strong>mỗi request</span></span></button>`).join("");
-  document.querySelectorAll(".model").forEach(b => b.onclick = () => { st.model = b.dataset.k; renderModels(); draw(); });
+  document.querySelectorAll(".model").forEach(b => b.onclick = () => { st.model = b.dataset.k; renderModels(); setThr(MODELS[st.model].thr); });
+  $("thrHint").textContent = MODELS[st.model].thr.toFixed(2);
 }
 
 async function loadData() {
@@ -297,7 +303,9 @@ async function loadData() {
 $("prev").onclick = () => { stop(); show(st.idx - 1); };
 $("next").onclick = () => { stop(); show(st.idx + 1); };
 $("idx").onchange = () => { stop(); show(parseInt($("idx").value || "0", 10)); };
-$("thr").oninput = () => { st.thr = parseFloat($("thr").value); $("thrv").textContent = st.thr.toFixed(2); draw(); };
+function setThr(t) { st.thr = t; $("thr").value = t; $("thrv").textContent = t.toFixed(2); draw(); }
+$("thr").oninput = () => setThr(parseFloat($("thr").value));
+$("thrReset").onclick = () => setThr(MODELS[st.model].thr);
 $("play").onclick = () => {
   st.playing = !st.playing; $("play").textContent = st.playing ? "Dừng" : "Tự chạy";
   if (st.playing) show(st.idx + 1); else stop();
