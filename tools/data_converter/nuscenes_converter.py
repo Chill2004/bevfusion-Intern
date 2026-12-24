@@ -92,12 +92,18 @@ def create_nuscenes_infos(root_path,
         print('train sample: {}, val sample: {}'.format(
             len(train_nusc_infos), len(val_nusc_infos)))
         data = dict(infos=train_nusc_infos, metadata=metadata)
-        info_path = osp.join(info_prefix,
-                             '{}_infos_train_radar.pkl'.format(info_prefix))
+        # Written to root_path as {prefix}_infos_{train,val}.pkl: the names the
+        # nuScenes configs and create_groundtruth_database read. The radar
+        # change (#443) had moved them to {prefix}/{prefix}_infos_*_radar.pkl,
+        # which made the GT-database step fail. The files still hold the radar
+        # sweeps; camera+radar configs point at nuscenes_radar/..._radar.pkl,
+        # so for those copy or link the files under that name.
+        info_path = osp.join(root_path,
+                             '{}_infos_train.pkl'.format(info_prefix))
         mmcv.dump(data, info_path)
         data['infos'] = val_nusc_infos
-        info_val_path = osp.join(info_prefix,
-                                 '{}_infos_val_radar.pkl'.format(info_prefix))
+        info_val_path = osp.join(root_path,
+                                 '{}_infos_val.pkl'.format(info_prefix))
         mmcv.dump(data, info_val_path)
 
 
