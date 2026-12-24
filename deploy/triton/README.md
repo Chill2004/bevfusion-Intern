@@ -66,6 +66,37 @@ python deploy/triton/eval_triton_results.py \
     result/fusion/triton_val.pkl
 ```
 
+### Web demo
+
+`web_demo.py` serves a page for running and looking at single samples. Run it from the Windows dev venv while the Triton server is up:
+
+```bash
+python deploy/triton/web_demo.py          # open http://127.0.0.1:8080
+```
+
+On the page:
+
+- Pick a nuScenes-mini sample from val or train. Val samples were not used to train the checkpoint.
+- The page sends the sample to Triton and draws the boxes on the 6 cameras and a bird's-eye view, with ground truth in white.
+- It lists the predictions, and counts per class how many match a ground-truth box within 2 m.
+- The score slider redraws from cached results, so it sends no new request. **Chạy lại** sends the sample to Triton again.
+- **Tự chạy** steps through the samples one after another. The arrow keys move between samples.
+
+The page needs no packages beyond the dev venv's. It only listens on 127.0.0.1; use `--host 0.0.0.0` to open it to the local network. `--url` points it at another Triton server.
+
+### Static web page
+
+`export_static_demo.py` turns saved Triton results into a page that needs no server, so people can look at it from anywhere. It writes `index.html`, `samples.json` and one JPEG per sample: the 6 cameras downscaled, with the LiDAR bird's-eye view beside them. The page draws the boxes in the browser, so you can switch models and move the score threshold.
+
+```bash
+python deploy/triton/export_static_demo.py --out work_dirs/web-demo \
+    --model fusion=result/fusion/profiling/gpu-images.pkl \
+    --model camera-only=result/camera-only/profiling/gpu-images.pkl \
+    --model fusion-tta=result/fusion/tta/flip4.pkl
+```
+
+For 81 val samples the output is about 17.5 MB. The mAP, NDS and latency shown for each model are written in `static_demo/index.html` (`MODELS`). Update them when the results change.
+
 Draw the saved detections on the 6 camera images and a bird's-eye view. This works from the Windows dev venv:
 
 ```bash

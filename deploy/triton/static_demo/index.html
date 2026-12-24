@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BEVFusion detection viewer</title>
+<meta name="claude:search" content="Interactive viewer of 3D object detections from the BEVFusion model served on Triton Inference Server, on the 81 validation samples of the public nuScenes-mini dataset. Step through samples, switch between fusion, camera-only and test-time-augmented results, and move a score threshold; boxes are drawn on six camera images and a bird's-eye LiDAR view next to ground truth, with per-class match counts.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1217);--ink:light-dark(#10131a,#e8eaee);--muted:light-dark(#5b6270,#9aa2ae);
+  --line:light-dark(#e3e5ea,#262b33);--panel:light-dark(#f5f6f8,#161a21);--red:light-dark(#c1121f,#ff5a63);--blue:light-dark(#0b4f8a,#6fb1ff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Literata,Georgia,serif;overflow-x:clip}
+.band{padding-block:clamp(20px,3vw,40px);padding-left:max(4vw,16px);padding-right:max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(30px,4vw,46px);line-height:1.05;font-weight:600;margin:0 0 10px}
+.lead{max-width:70ch;margin:0;color:var(--muted)}
+.lead b{color:var(--ink);font-weight:600}
+h2{font-size:20px;line-height:1.2;margin:0 0 10px;font-weight:600}
+.models{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:22px}
+.model{all:unset;cursor:pointer;display:block;padding:14px 16px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.model:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.model[aria-pressed=true]{border-color:var(--red);box-shadow:inset 0 0 0 1px var(--red)}
+.model .n{font-weight:600}
+.model .f{display:flex;gap:18px;margin-top:6px;flex-wrap:wrap}
+.model .f span{color:var(--muted);font-size:13px}
+.model .f strong{display:block;font-size:24px;line-height:1.1;color:var(--ink);font-variant-numeric:tabular-nums}
+.model[aria-pressed=true] .f strong.k{color:var(--red)}
+.viewer{background:var(--panel);border-block:1px solid var(--line)}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;margin-bottom:14px}
+.grp{display:flex;align-items:center;gap:8px}
+button,input[type=number]{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;min-height:44px;padding:0 14px}
+button{cursor:pointer}button:hover{border-color:var(--blue)}button:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:1px}
+input[type=number]{width:76px}
+input[type=range]{width:170px;accent-color:var(--red);min-height:44px}
+.play{background:var(--red);border-color:var(--red);color:#fff}
+.muted{color:var(--muted)}
+.num{font-variant-numeric:tabular-nums}
+canvas{display:block;width:100%;height:auto;border-radius:8px;background:#0f1217}
+.row{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:18px;margin-top:18px;align-items:start}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--muted);margin-top:8px}
+.sw{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:6px;vertical-align:-1px;border:1px solid rgba(0,0,0,.25)}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.stat{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+.stat span{font-size:13px;color:var(--muted)}
+.stat strong{display:block;font-size:26px;line-height:1.15;font-variant-numeric:tabular-nums}
+.stat strong small{font-size:14px;color:var(--muted);font-weight:400}
+table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums;background:var(--bg)}
+th,td{padding:6px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-weight:600;color:var(--muted);font-size:13px}
+th:first-child,td:first-child{text-align:left}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:10px}
+.tall{max-height:330px;overflow-y:auto}
+.yes{color:var(--blue);font-weight:600}.no{color:var(--muted)}
+.miss td{color:var(--red)}
+.notes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}
+.notes p{margin:0;font-size:15px;color:var(--muted)}
+.notes b{color:var(--ink);font-weight:600}
+a{color:var(--blue)}
+#status{font-size:14px}
+@media(max-width:900px){.row,.notes{grid-template-columns:1fr}.models{grid-template-columns:1fr}}
+@media(max-width:600px){table{font-size:13px}.stats{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<header class="band">
+  <div class="wrap">
+    <h1>BEVFusion trên Triton: model fusion tìm đúng phần lớn ô tô và người đi bộ</h1>
+    <p class="lead">Kết quả detect 3D trên <b>81 mẫu val của nuScenes-mini</b>, chạy qua Triton Inference Server trên laptop GTX 1650 Ti 4 GB. Chọn model, kéo ngưỡng score và xem box dự đoán so với ground truth trên 6 camera và hình nhìn từ trên xuống.</p>
+    <div class="models" id="models"></div>
+  </div>
+</header>
+
+<section class="band viewer" aria-label="Trình xem kết quả">
+  <div class="wrap">
+    <div class="bar">
+      <div class="grp">
+        <button id="prev" aria-label="Mẫu trước">◀</button>
+        <label for="idx" class="muted">Mẫu</label>
+        <input id="idx" type="number" min="0" max="80" value="30">
+        <span class="muted num" id="total">/ 80</span>
+        <button id="next" aria-label="Mẫu sau">▶</button>
+      </div>
+      <div class="grp">
+        <label for="thr" class="muted">Ngưỡng score</label>
+        <input id="thr" type="range" min="0.1" max="0.9" step="0.05" value="0.3">
+        <span class="num" id="thrv">0.30</span>
+      </div>
+      <button id="play" class="play">Tự chạy</button>
+      <span class="muted" id="status">Đang tải dữ liệu…</span>
+    </div>
+    <canvas id="cams" width="1536" height="576" aria-label="Box dự đoán trên 6 camera"></canvas>
+    <div class="legend" id="legend"></div>
+    <div class="row">
+      <div>
+        <canvas id="bev" width="576" height="576" aria-label="Hình nhìn từ trên xuống với point cloud LiDAR"></canvas>
+        <p class="muted" style="font-size:13px;margin:8px 0 0">Nhìn từ trên xuống, ±54 m, vòng tròn cách nhau 10 m. Chấm đỏ là xe, phía trước hướng lên trên. Vạch trong box chỉ hướng của vật.</p>
+      </div>
+      <div>
+        <div class="stats">
+          <div class="stat"><span>Box trên ngưỡng</span><strong id="sBox">–</strong></div>
+          <div class="stat"><span>Vật thật được tìm thấy</span><strong id="sHit">–</strong></div>
+          <div class="stat"><span>Box không khớp vật nào</span><strong id="sFp">–</strong></div>
+        </div>
+        <div class="scroll" style="margin-bottom:14px">
+          <table><thead><tr><th>Lớp</th><th>Ground truth</th><th>Dự đoán</th><th>Tìm thấy</th><th>Bỏ sót</th></tr></thead><tbody id="cls"></tbody></table>
+        </div>
+        <div class="scroll tall">
+          <table><thead><tr><th>Lớp</th><th>Score</th><th>Cách xe (m)</th><th>Rộng × dài × cao (m)</th><th>Tốc độ (m/s)</th><th>Khớp</th></tr></thead><tbody id="dets"></tbody></table>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer class="band">
+  <div class="wrap notes">
+    <p><b>Cách tạo.</b> Mỗi mẫu gồm 6 ảnh camera và point cloud LiDAR được gửi tới model BEVFusion trên Triton 24.05 (Python backend, FP32). Checkpoint là bản tác giả đã train sẵn trên nuScenes đầy đủ. Box được lưu lại rồi vẽ trên trang này, nên trang không cần server.</p>
+    <p><b>Cách đọc.</b> Một box "khớp" khi cùng lớp với một vật thật và tâm cách nhau không quá 2 m. Đây là cách đếm để nhìn cho dễ, không phải mAP; mAP và NDS ở trên là số đánh giá chính thức của nuScenes trên cả 81 mẫu.</p>
+    <p><b>Giới hạn.</b> Mini val chỉ có 2 scene và không có trailer, construction vehicle hay barrier. Dữ liệu: <a href="https://www.nuscenes.org/">nuScenes-mini</a> (Motional), giấy phép CC BY-NC-SA 4.0, chỉ dùng phi thương mại. Code: <a href="https://github.com/Chill2004/bevfusion-Intern">Chill2004/bevfusion-Intern</a>.</p>
+  </div>
+</footer>
+
+<script>
+{
+const MODELS = {
+  "fusion": {name: "Fusion (camera + LiDAR)", map: 0.5848, nds: 0.5834, ms: 791},
+  "camera-only": {name: "Chỉ camera", map: 0.3352, nds: 0.3838, ms: 463},
+  "fusion-tta": {name: "Fusion + TTA lật 4 lần", map: 0.5961, nds: 0.5955, ms: 2237},
+};
+const COLORS = ["#ffa500", "#ff2020", "#9a9a00", "#ff00ff", "#a040c0", "#9a9a9a", "#00e5ff", "#00e000", "#2f8cff", "#ffff00"];
+const NAMES_VI = {car: "ô tô", truck: "xe tải", construction_vehicle: "xe công trình", bus: "xe buýt", trailer: "rơ-moóc",
+  barrier: "rào chắn", motorcycle: "xe máy", bicycle: "xe đạp", pedestrian: "người đi bộ", traffic_cone: "cọc giao thông"};
+const MATCH = 2.0;
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const st = {data: null, model: "fusion", idx: 30, thr: 0.3, playing: false, img: null, cache: new Map()};
+
+// --- geometry, as in deploy/triton/visualize.py (nuScenes Box) --------------------
+function corners(b) {  // b = [x, y, z, w, l, h, yaw, ...] -> 8 corners [x, y, z]
+  const [x, y, z, w, l, h, yaw] = b;
+  const a = -yaw - Math.PI / 2, c = Math.cos(a), s = Math.sin(a);
+  const xs = [1, 1, 1, 1, -1, -1, -1, -1], ys = [1, -1, -1, 1, 1, -1, -1, 1], zs = [1, 1, -1, -1, 1, 1, -1, -1];
+  return xs.map((_, i) => {
+    const px = l / 2 * xs[i], py = w / 2 * ys[i], pz = h / 2 * zs[i];
+    return [c * px - s * py + x, s * px + c * py + y, pz + z];
+  });
+}
+function project(cs, cam, W, H) {  // LiDAR corners -> image points, or null if not drawable
+  const {K, R, t} = cam;
+  const cc = cs.map(p => {
+    const d = [p[0] - t[0], p[1] - t[1], p[2] - t[2]];  // R^T (p - t)
+    return [0, 1, 2].map(j => R[0][j] * d[0] + R[1][j] * d[1] + R[2][j] * d[2]);
+  });
+  if (cc.some(p => p[2] <= 0.1)) return null;
+  const uv = cc.map(p => [(K[0][0] * p[0] + K[0][1] * p[1] + K[0][2] * p[2]) / p[2],
+                          (K[1][0] * p[0] + K[1][1] * p[1] + K[1][2] * p[2]) / p[2]]);
+  const vis = uv.some((q, i) => q[0] > 0 && q[0] < W && q[1] > 0 && q[1] < H && cc[i][2] > 1);
+  return vis ? uv : null;
+}
+
+// --- matching -----------------------------------------------------------------------
+function match(preds, gts) {  // greedy by score; preds sorted by score desc
+  const used = new Array(gts.length).fill(false);
+  const hit = preds.map(p => {
+    let best = -1, bd = MATCH;
+    gts.forEach((g, j) => {
+      if (used[j] || g[0] !== p[0]) return;
+      const d = Math.hypot(g[1] - p[2], g[2] - p[3]);
+      if (d <= bd) { bd = d; best = j; }
+    });
+    if (best >= 0) used[best] = true;
+    return best >= 0;
+  });
+  return {hit, used};
+}
+
+// --- drawing ------------------------------------------------------------------------
+function line(ctx, a, b) { ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
+function drawBox3d(ctx, uv) {
+  const rect = idx => idx.forEach((k, i) => line(ctx, uv[idx[(i + 3) % 4]], uv[k]));
+  rect([0, 1, 2, 3]); rect([4, 5, 6, 7]);
+  for (let i = 0; i < 4; i++) line(ctx, uv[i], uv[i + 4]);
+  const mid = ids => ids.reduce((m, k) => [m[0] + uv[k][0] / ids.length, m[1] + uv[k][1] / ids.length], [0, 0]);
+  line(ctx, mid([2, 3]), mid([2, 3, 7, 6]));
+}
+
+function draw() {
+  const d = st.data, s = d.samples[st.idx], img = st.img;
+  if (!img) return;
+  const [W, H] = d.meta.cam_size, B = d.meta.bev_size, R = d.meta.bev_range, sc = B / (2 * R);
+  const preds = (s.pred[st.model] || []).filter(p => p[1] >= st.thr).sort((a, b) => b[1] - a[1]);
+  const {hit, used} = match(preds, s.gt);
+
+  const cv = $("cams"), ctx = cv.getContext("2d");
+  ctx.drawImage(img, 0, 0, 3 * W, 2 * H, 0, 0, 3 * W, 2 * H);
+  s.cams.forEach((cam, i) => {
+    const ox = (i % 3) * W, oy = Math.floor(i / 3) * H;
+    ctx.save(); ctx.beginPath(); ctx.rect(ox, oy, W, H); ctx.clip(); ctx.translate(ox, oy);
+    ctx.lineWidth = 1; ctx.strokeStyle = "rgba(255,255,255,.9)";
+    s.gt.forEach(g => { const uv = project(corners(g.slice(1)), cam, W, H); if (uv) drawBox3d(ctx, uv); });
+    ctx.lineWidth = 2;
+    preds.forEach(p => { const uv = project(corners(p.slice(2)), cam, W, H); if (uv) { ctx.strokeStyle = COLORS[p[0]]; drawBox3d(ctx, uv); } });
+    ctx.font = "600 15px Literata, Georgia, serif"; ctx.lineWidth = 3; ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.fillStyle = "#fff";
+    const label = cam.name.replace("CAM_", "").replace("_", " ").toLowerCase();
+    ctx.strokeText(label, 10, 22); ctx.fillText(label, 10, 22);
+    ctx.restore();
+  });
+
+  const bv = $("bev"), bx = bv.getContext("2d");
+  bx.drawImage(img, 3 * W, 0, B, B, 0, 0, B, B);
+  const px = p => [(p[0] + R) * sc, (R - p[1]) * sc];
+  const bevBox = (b, color, lw) => {
+    const c = corners(b), bot = [2, 3, 7, 6].map(k => px(c[k]));
+    bx.strokeStyle = color; bx.lineWidth = lw; bx.beginPath();
+    bot.forEach((q, i) => i ? bx.lineTo(q[0], q[1]) : bx.moveTo(q[0], q[1])); bx.closePath(); bx.stroke();
+    line(bx, px(b), [(bot[0][0] + bot[1][0]) / 2, (bot[0][1] + bot[1][1]) / 2]);
+  };
+  s.gt.forEach(g => bevBox(g.slice(1), "rgba(255,255,255,.85)", 1));
+  preds.forEach(p => bevBox(p.slice(2), COLORS[p[0]], 2));
+  bx.fillStyle = "#ff3b3b"; bx.beginPath(); bx.arc(B / 2, B / 2, 5, 0, 7); bx.fill();
+
+  // numbers
+  const classes = d.meta.classes, nHit = used.filter(Boolean).length;
+  $("sBox").innerHTML = `${preds.length}`;
+  $("sHit").innerHTML = `${nHit} <small>/ ${s.gt.length}</small>`;
+  $("sFp").innerHTML = `${hit.filter(h => !h).length}`;
+  const sw = c => `<span class="sw" style="background:${COLORS[c]}"></span>${esc(NAMES_VI[classes[c]] || classes[c])}`;
+  const rows = classes.map((_, c) => {
+    const g = s.gt.filter(x => x[0] === c).length, p = preds.filter(x => x[0] === c).length;
+    const f = s.gt.filter((x, j) => x[0] === c && used[j]).length;
+    return g || p ? `<tr class="${g - f ? "miss" : ""}"><td>${sw(c)}</td><td>${g}</td><td>${p}</td><td>${f}</td><td>${g - f}</td></tr>` : "";
+  }).join("");
+  $("cls").innerHTML = rows || `<tr><td colspan="5" class="no">Mẫu này không có vật thể nào</td></tr>`;
+  $("dets").innerHTML = preds.map((p, i) => {
+    const [l, sco, x, y, , w, len, h, , vx, vy] = p;
+    return `<tr><td>${sw(l)}</td><td>${sco.toFixed(2)}</td><td>${Math.hypot(x, y).toFixed(1)}</td>` +
+      `<td>${w.toFixed(1)} × ${len.toFixed(1)} × ${h.toFixed(1)}</td><td>${Math.hypot(vx || 0, vy || 0).toFixed(1)}</td>` +
+      `<td class="${hit[i] ? "yes" : "no"}">${hit[i] ? "có" : "không"}</td></tr>`;
+  }).join("") || `<tr><td colspan="6" class="no">Không có box nào trên ngưỡng</td></tr>`;
+  $("status").textContent = `Mẫu ${st.idx} · ${MODELS[st.model].name}`;
+}
+
+function loadImg(i) {
+  if (!st.cache.has(i)) st.cache.set(i, new Promise((res, rej) => {
+    const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("không tải được ảnh mẫu " + i));
+    im.src = `img/${String(i).padStart(3, "0")}.jpg`;
+  }));
+  return st.cache.get(i);
+}
+
+let playTimer = null;
+async function show(i, push = true) {
+  const n = st.data.samples.length;
+  st.idx = ((i % n) + n) % n;
+  $("idx").value = st.idx;
+  if (push && location.hash !== `#sample-${st.idx}`) history.replaceState(null, "", `#sample-${st.idx}`);
+  try {
+    const want = st.idx;
+    const im = await loadImg(want);
+    if (want !== st.idx) return;
+    st.img = im; draw();
+    loadImg((st.idx + 1) % n);  // preload the next one
+  } catch (e) { $("status").textContent = e.message; stop(); }
+  if (st.playing) { clearTimeout(playTimer); playTimer = setTimeout(() => st.playing && show(st.idx + 1), 1200); }
+}
+function stop() { st.playing = false; clearTimeout(playTimer); $("play").textContent = "Tự chạy"; }
+
+function renderModels() {
+  $("models").innerHTML = Object.entries(MODELS).map(([k, m]) =>
+    `<button class="model" data-k="${k}" aria-pressed="${k === st.model}"><span class="n">${esc(m.name)}</span>` +
+    `<span class="f"><span><strong class="k">${m.map.toFixed(3)}</strong>mAP</span><span><strong>${m.nds.toFixed(3)}</strong>NDS</span>` +
+    `<span><strong>${(m.ms / 1000).toFixed(2)} s</strong>mỗi request</span></span></button>`).join("");
+  document.querySelectorAll(".model").forEach(b => b.onclick = () => { st.model = b.dataset.k; renderModels(); draw(); });
+}
+
+async function loadData() {
+  const r = await fetch("samples.json");
+  if (!r.ok) throw new Error("không tải được samples.json");
+  const reader = r.body.getReader(), parts = [];
+  let got = 0;
+  for (;;) {
+    const {done, value} = await reader.read();
+    if (done) break;
+    parts.push(value); got += value.length;
+    $("status").textContent = `Đang tải dữ liệu… ${(got / 1e6).toFixed(1)} MB`;
+  }
+  const buf = new Uint8Array(got); let o = 0;
+  parts.forEach(p => { buf.set(p, o); o += p.length; });
+  return JSON.parse(new TextDecoder().decode(buf));
+}
+
+$("prev").onclick = () => { stop(); show(st.idx - 1); };
+$("next").onclick = () => { stop(); show(st.idx + 1); };
+$("idx").onchange = () => { stop(); show(parseInt($("idx").value || "0", 10)); };
+$("thr").oninput = () => { st.thr = parseFloat($("thr").value); $("thrv").textContent = st.thr.toFixed(2); draw(); };
+$("play").onclick = () => {
+  st.playing = !st.playing; $("play").textContent = st.playing ? "Dừng" : "Tự chạy";
+  if (st.playing) show(st.idx + 1); else stop();
+};
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" && e.target.type === "number") return;
+  if (e.key === "ArrowLeft") { stop(); show(st.idx - 1); }
+  if (e.key === "ArrowRight") { stop(); show(st.idx + 1); }
+});
+addEventListener("hashchange", () => {
+  const m = /^#sample-(\d+)$/.exec(location.hash);
+  if (m && st.data && +m[1] !== st.idx) show(+m[1], false);
+});
+
+renderModels();
+$("legend").innerHTML = Object.keys(NAMES_VI).map((k, c) => `<span><span class="sw" style="background:${COLORS[c]}"></span>${NAMES_VI[k]}</span>`).join("") +
+  `<span><span class="sw" style="background:#fff"></span>ground truth</span>`;
+loadData().then(d => {
+  st.data = d;
+  const n = d.samples.length;
+  $("idx").max = n - 1; $("total").textContent = `/ ${n - 1}`;
+  const m = /^#sample-(\d+)$/.exec(location.hash);
+  show(m ? +m[1] : st.idx, !!m);
+}).catch(e => { $("status").textContent = e.message; });
+}
+</script>
+</body>
+</html>
