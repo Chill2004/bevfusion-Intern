@@ -21,27 +21,29 @@ The raw detections (`triton_val.pkl`, `offline.pkl`) are not committed. To regen
 
 ## Summary
 
-| | Camera-only | Fusion offline | Fusion via Triton |
-| --- | --- | --- | --- |
-| mAP (10 classes) | 0.335 | 0.584 | 0.584 |
-| mAP (7 classes present in mini val) | 0.479 | 0.834 | 0.835 |
-| NDS | 0.383 | 0.585 | 0.583 |
-| mATE (m) | 0.70 | 0.40 | 0.40 |
+| | Camera-only | Fusion offline | Fusion via Triton | Fusion via Triton, flip TTA |
+| --- | --- | --- | --- | --- |
+| mAP (10 classes) | 0.335 | 0.584 | 0.584 | 0.596 |
+| mAP (7 classes present in mini val) | 0.479 | 0.834 | 0.835 | 0.852 |
+| NDS | 0.383 | 0.585 | 0.583 | 0.596 |
+| mATE (m) | 0.70 | 0.40 | 0.40 | 0.40 |
+
+Flip TTA runs 4 passes per request (2.2 s instead of 0.79 s). Its runs are in `fusion/tta/`; see the TTA section of [deploy/triton/README.md](../deploy/triton/README.md).
 
 ## Per-class AP
 
-| Class | GT objects in mini val | Camera-only | Fusion offline | Fusion via Triton |
-| --- | --- | --- | --- | --- |
-| car | 2056 | 0.565 | 0.926 | 0.926 |
-| truck | 122 | 0.527 | 0.824 | 0.814 |
-| bus | 41 | 0.634 | 0.994 | 0.994 |
-| pedestrian | 1260 | 0.463 | 0.927 | 0.926 |
-| motorcycle | 233 | 0.449 | 0.731 | 0.729 |
-| bicycle | 44 | 0.119 | 0.539 | 0.552 |
-| traffic_cone | 37 | 0.593 | 0.897 | 0.904 |
-| trailer | 0 | 0 | 0 | 0 |
-| construction_vehicle | 0 | 0 | 0 | 0 |
-| barrier | 0 | 0 | 0 | 0 |
+| Class | GT objects in mini val | Camera-only | Fusion offline | Fusion via Triton | Flip TTA |
+| --- | --- | --- | --- | --- | --- |
+| car | 2056 | 0.565 | 0.926 | 0.926 | 0.932 |
+| truck | 122 | 0.527 | 0.824 | 0.814 | 0.862 |
+| bus | 41 | 0.634 | 0.994 | 0.994 | 0.993 |
+| pedestrian | 1260 | 0.463 | 0.927 | 0.926 | 0.932 |
+| motorcycle | 233 | 0.449 | 0.731 | 0.729 | 0.813 |
+| bicycle | 44 | 0.119 | 0.539 | 0.552 | 0.559 |
+| traffic_cone | 37 | 0.593 | 0.897 | 0.904 | 0.870 |
+| trailer | 0 | 0 | 0 | 0 | 0 |
+| construction_vehicle | 0 | 0 | 0 | 0 | 0 |
+| barrier | 0 | 0 | 0 | 0 | 0 |
 
 How to read these numbers:
 
