@@ -1,0 +1,51 @@
+1169 samples, 29 scenes, match distance 2.0 m
+
+Chosen on all samples (optimistic):
+  fixed 0.3      precision 0.649  recall 0.651  F1 0.650
+  global 0.35    precision 0.734  recall 0.605  F1 0.663
+  per class      precision 0.744  recall 0.606  F1 0.668
+
+class                    GT    thr   prec  recall     F1   at 0.3: prec / recall / F1
+car                   12415   0.34  0.788   0.649  0.712   0.719 / 0.689 / 0.704
+truck                  3071   0.31  0.655   0.546  0.596   0.645 / 0.550 / 0.594
+construction_vehicle    417   0.29  0.579   0.201  0.299   0.593 / 0.199 / 0.298
+bus                     645   0.41  0.793   0.516  0.625   0.733 / 0.533 / 0.618
+trailer                1144   0.40  0.611   0.337  0.434   0.510 / 0.368 / 0.427
+barrier                3736   0.41  0.837   0.740  0.785   0.698 / 0.807 / 0.748
+motorcycle              226   0.43  0.695   0.615  0.653   0.498 / 0.712 / 0.587
+bicycle                 173   0.60  0.662   0.283  0.397   0.287 / 0.393 / 0.332
+pedestrian             3816   0.34  0.629   0.535  0.578   0.525 / 0.596 / 0.558
+traffic_cone           1491   0.39  0.703   0.612  0.655   0.514 / 0.708 / 0.595
+
+Cross-validated by scene (tune on the other scenes, score on the held-out one):
+  held-out scene 0 (40 samples): F1 fixed 0.616 | global 0.35 0.644 | per class 0.646
+  held-out scene 1 (41 samples): F1 fixed 0.600 | global 0.35 0.609 | per class 0.603
+  held-out scene 2 (41 samples): F1 fixed 0.784 | global 0.34 0.787 | per class 0.794
+  held-out scene 3 (41 samples): F1 fixed 0.807 | global 0.35 0.811 | per class 0.823
+  held-out scene 4 (40 samples): F1 fixed 0.680 | global 0.35 0.703 | per class 0.712
+  held-out scene 5 (40 samples): F1 fixed 0.682 | global 0.35 0.682 | per class 0.688
+  held-out scene 6 (40 samples): F1 fixed 0.562 | global 0.35 0.582 | per class 0.583
+  held-out scene 7 (41 samples): F1 fixed 0.693 | global 0.35 0.716 | per class 0.713
+  held-out scene 8 (41 samples): F1 fixed 0.634 | global 0.35 0.663 | per class 0.667
+  held-out scene 9 (40 samples): F1 fixed 0.723 | global 0.35 0.716 | per class 0.718
+  held-out scene 10 (40 samples): F1 fixed 0.598 | global 0.35 0.602 | per class 0.615
+  held-out scene 11 (40 samples): F1 fixed 0.609 | global 0.35 0.613 | per class 0.611
+  held-out scene 12 (40 samples): F1 fixed 0.673 | global 0.35 0.707 | per class 0.705
+  held-out scene 13 (40 samples): F1 fixed 0.622 | global 0.35 0.630 | per class 0.630
+  held-out scene 14 (40 samples): F1 fixed 0.639 | global 0.34 0.663 | per class 0.660
+  held-out scene 15 (40 samples): F1 fixed 0.704 | global 0.35 0.726 | per class 0.742
+  held-out scene 16 (40 samples): F1 fixed 0.801 | global 0.35 0.812 | per class 0.823
+  held-out scene 17 (41 samples): F1 fixed 0.602 | global 0.35 0.594 | per class 0.600
+  held-out scene 18 (40 samples): F1 fixed 0.631 | global 0.35 0.638 | per class 0.644
+  held-out scene 19 (41 samples): F1 fixed 0.582 | global 0.35 0.572 | per class 0.579
+  held-out scene 20 (40 samples): F1 fixed 0.565 | global 0.35 0.581 | per class 0.586
+  held-out scene 21 (40 samples): F1 fixed 0.629 | global 0.34 0.652 | per class 0.683
+  held-out scene 22 (40 samples): F1 fixed 0.605 | global 0.35 0.607 | per class 0.605
+  held-out scene 23 (40 samples): F1 fixed 0.458 | global 0.35 0.447 | per class 0.448
+  held-out scene 24 (40 samples): F1 fixed 0.633 | global 0.35 0.643 | per class 0.642
+  held-out scene 25 (40 samples): F1 fixed 0.675 | global 0.35 0.682 | per class 0.685
+  held-out scene 26 (41 samples): F1 fixed 0.549 | global 0.35 0.564 | per class 0.564
+  held-out scene 27 (40 samples): F1 fixed 0.631 | global 0.35 0.668 | per class 0.669
+  held-out scene 28 (41 samples): F1 fixed 0.720 | global 0.34 0.729 | per class 0.727
+
+wrote result/camera-only/val-ext/threshold/thresholds.json
