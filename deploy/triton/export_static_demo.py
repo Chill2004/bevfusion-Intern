@@ -98,7 +98,7 @@ def main():
         for name, results in models.items():
             r = results[info["token"]]
             keep = r["scores"] >= args.min_score
-            preds[name] = [[int(l), round(float(s), 3)] + b for l, s, b in
+            preds[name] = [[int(c), round(float(s), 3)] + b for c, s, b in
                            zip(r["labels"][keep], r["scores"][keep], round_boxes(r["boxes"][keep]))]
         samples.append({"token": info["token"], "cams": cams, "gt": gt, "pred": preds})
         print(f"\r{i + 1}/{len(infos)}", end="", flush=True)

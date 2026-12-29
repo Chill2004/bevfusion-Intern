@@ -1,0 +1,50 @@
+# promtool test rules alerts.test.yml
+rule_files: [alerts.yml]
+evaluation_interval: 10s
+
+tests:
+  - name: a short restart is quiet, a longer outage is not
+    interval: 10s
+    input_series:
+      - series: up{job="triton"}
+        values: 1x5 0x5 1x5 0x30  # 60 s outage, then a long one from 3m
+    alert_rule_test:
+      - {eval_time: 2m, alertname: TritonDown}
+      - eval_time: 5m30s
+        alertname: TritonDown
+        exp_alerts:
+          - exp_labels: {job: triton}
+            exp_annotations:
+              summary: Triton has not answered for 2 minutes. Expected while the pipeline trains or evaluates a model.
+
+  - name: failed requests
+    interval: 10s
+    input_series:
+      - series: nv_inference_request_failure
+        values: 0x12 1x60
+    alert_rule_test:
+      - {eval_time: 1m, alertname: RequestsFailing}
+      - eval_time: 3m
+        alertname: RequestsFailing
+        exp_alerts:
+          - exp_annotations: {summary: Requests failed in the last 5 minutes.}
+      - {eval_time: 10m, alertname: RequestsFailing}
+
+  - name: 0.7 s per request is normal
+    interval: 10s
+    input_series:
+      - {series: nv_inference_request_success, values: 0+10x90}
+      - {series: nv_inference_request_duration_us, values: 0+7000000x90}
+    alert_rule_test:
+      - {eval_time: 14m, alertname: SlowRequests}
+
+  - name: 1.5 s per request is slow
+    interval: 10s
+    input_series:
+      - {series: nv_inference_request_success, values: 0+10x90}
+      - {series: nv_inference_request_duration_us, values: 0+15000000x90}
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: SlowRequests
+        exp_alerts:
+          - exp_annotations: {summary: Requests took more than 1 s on average for 5 minutes.}

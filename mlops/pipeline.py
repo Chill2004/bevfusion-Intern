@@ -54,6 +54,7 @@ DATASETS = {
     "valext": REPO.parent / "nuscenes-valext-37",
 }
 INBOX = REPO.parent / "model-inbox"
+SCRAPE_TARGET = REPO / "work_dirs" / "monitoring" / "triton.json"
 SCREEN_EVERY = 13  # screen a candidate on every 13th scene first
 SMOKE_SAMPLES = 5
 SMOKE_MIN_AGREEMENT = 0.95
@@ -127,6 +128,15 @@ def wait_ready(name, port, timeout=480):  # a new checkpoint first gets its Tens
     lines = [x for x in (logs.stdout + logs.stderr).splitlines()
              if re.search(r"Error|failed", x)]
     raise PipelineError(f"{name} did not become ready:\n" + "\n".join(lines[-6:]))
+
+
+def write_scrape_target(version, path=SCRAPE_TARGET):
+    """Tell Prometheus which model version is behind Triton's metrics port."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps([{"targets": ["host.docker.internal:8002"],
+                                "labels": {"instance": PROD, "model_version": str(version)}}]))
+    os.replace(tmp, path)
 
 
 def try_lock(f):
@@ -548,6 +558,7 @@ def _deploy(reg, version, force):
                                      datetime.now().isoformat(timespec="seconds"))
     if old:
         sh("docker", "rm", PREV)
+    write_scrape_target(version.version)
     log(f"version {version.version} is in production")
 
 
@@ -728,6 +739,20 @@ def cmd_rollback(args):
     return 0
 
 
+def serving_version():
+    """The registry version of the production container, or "" if unknown."""
+    if not container_state(PROD):
+        return ""
+    return sh("docker", "inspect", PROD, "--format", '{{index .Config.Labels "bevfusion.version"}}')
+
+
+def cmd_monitor(args):
+    write_scrape_target(serving_version() or "unknown")
+    sh("docker", "compose", "-f", REPO / "deploy" / "monitoring" / "docker-compose.yml", "up", "-d")
+    log("dashboard: http://localhost:3000   Prometheus: http://localhost:9090")
+    return 0
+
+
 def cmd_status(args):
     reg = Registry()
     alias = {a: str(v.version) for a in ("champion", "previous") for v in [reg.alias(a)] if v}
@@ -739,9 +764,7 @@ def cmd_status(args):
             names = f"retired: {v.tags['retired']}"
         print(f"{v.version:>3} {v.tags['gate']:<7}{m['map']:7.4f}{m['nds']:7.4f}{m['latency_ms']:6.0f}"
               f"  {m['dataset']:<24}{v.tags['checkpoint']:<28}{names}")
-    state = container_state(PROD)
-    serving = sh("docker", "inspect", PROD, "--format",
-                 '{{index .Config.Labels "bevfusion.version"}}') if state else ""
+    state, serving = container_state(PROD), serving_version()
     print(f"container {PROD}: {state or 'missing'}, version {serving or 'not from the registry'}")
     if serving != alias.get("champion", ""):
         print("warning: the container does not serve the champion version")
@@ -787,6 +810,7 @@ def main():
     p.set_defaults(func=cmd_retire)
     sub.add_parser("rollback", help="go back to the previous version").set_defaults(func=cmd_rollback)
     sub.add_parser("status", help="list versions and what is serving").set_defaults(func=cmd_status)
+    sub.add_parser("monitor", help="start Prometheus and Grafana").set_defaults(func=cmd_monitor)
     args = ap.parse_args()
     try:
         return args.func(args)

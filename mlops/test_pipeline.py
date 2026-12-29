@@ -1,4 +1,5 @@
 """Tests of pipeline parts that need no GPU, Docker or MLflow."""
+import json
 import threading
 import time
 
@@ -34,3 +35,12 @@ def test_gpu_lock_is_released_after_an_error(tmp_path):
 
 def test_record_beside_checkpoint(tmp_path):
     assert pipeline.record_of(tmp_path / "a.pth").name == "a.train.json"
+
+
+def test_scrape_target_names_the_version(tmp_path):
+    path = tmp_path / "monitoring" / "triton.json"
+    pipeline.write_scrape_target(10, path)
+    pipeline.write_scrape_target(11, path)
+    (group,) = json.loads(path.read_text())
+    assert group["labels"]["model_version"] == "11"
+    assert [p.name for p in path.parent.iterdir()] == ["triton.json"]
