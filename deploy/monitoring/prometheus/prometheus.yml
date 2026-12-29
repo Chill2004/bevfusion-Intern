@@ -1,0 +1,17 @@
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+
+rule_files: [alerts.yml]
+
+scrape_configs:
+  - job_name: triton
+    # mlops/pipeline.py rewrites this file at each deployment, with the MLflow version
+    # of the model as the label model_version.
+    file_sd_configs:
+      - files: [/targets/triton.json]
+        refresh_interval: 10s
+    metric_relabel_configs:
+      # Triton's own version is the folder name in model_repository, always 1 here.
+      - regex: version
+        action: labeldrop

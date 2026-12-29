@@ -97,7 +97,7 @@ def main():
     print("  " + fmt_counts(tot, CLASSES) + "\n")
 
     print("Val objects per blob part (assumed scene -> part mapping):")
-    print(f"  part scenes samples " + " ".join(f"{s:>6s}" for s in short))
+    print("  part scenes samples " + " ".join(f"{s:>6s}" for s in short))
     by_part = defaultdict(list)
     for r in val_rows:
         by_part[r["part"]].append(r)

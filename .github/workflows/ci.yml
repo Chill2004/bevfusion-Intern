@@ -1,0 +1,57 @@
+# Checks every pull request, and main after a merge. Nothing here needs a GPU:
+# evaluation and deployment run on the serving machine (mlops/README.md).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Lint and unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
+      - run: pip install -r requirements-ci.txt
+      - name: Lint our own code
+        run: >
+          flake8 mlops deploy tools/finetune.py tools/check_*.py tools/make_val*.py tools/probe*.py
+          tools/select_val_scenes.py tools/stream_nuscenes_blob.py tools/tune_score_threshold.py
+      - name: Check the upstream code for syntax errors only
+        run: flake8 --isolated --select=E9,F63,F7 mmdet3d tools setup.py
+      - run: python -m pytest mlops deploy
+
+  config:
+    name: Dockerfiles and monitoring config
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      # --check reads the Dockerfile without building it.
+      - run: docker build --check -f docker/Dockerfile docker
+      # The first stage is an image that only exists locally, so any public one stands in.
+      - run: docker build --check --build-arg BEVFUSION_IMAGE=ubuntu:22.04 -f deploy/triton/Dockerfile deploy/triton
+      - run: docker compose -f deploy/monitoring/docker-compose.yml config --quiet
+      - name: Check the Prometheus config
+        run: >
+          docker run --rm -v "$PWD/deploy/monitoring/prometheus:/etc/prometheus:ro"
+          --entrypoint promtool prom/prometheus:v3.16.0 check config /etc/prometheus/prometheus.yml
+      - name: Test the alert rules
+        run: >
+          docker run --rm -v "$PWD/deploy/monitoring/prometheus:/etc/prometheus:ro"
+          --entrypoint promtool prom/prometheus:v3.16.0 test rules /etc/prometheus/alerts.test.yml
+      - run: python3 -m json.tool deploy/monitoring/grafana/dashboards/triton.json /dev/null

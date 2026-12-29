@@ -56,6 +56,7 @@ python mlops/pipeline.py status                    # versions, scores, and which
 python mlops/pipeline.py run --checkpoint X.pth --no-deploy
 python mlops/pipeline.py deploy --version 3        # refused if version 3 failed the gate
 python mlops/pipeline.py rollback                  # back to the previous production model
+python mlops/pipeline.py monitor                   # Prometheus + Grafana, http://localhost:3000
 python mlops/pipeline.py rebaseline --dataset valext
 python mlops/pipeline.py retire --version 2 --reason "test"   # keep the record, never deploy it
 mlflow ui --backend-store-uri sqlite:///D:/vinfast/mlflow/mlflow.db   # http://localhost:5000
@@ -122,7 +123,9 @@ python tools/make_val_subset.py --meta <full> --sources <full> data/nuscenes --e
 ## Tests
 
 ```bash
-python -m pytest mlops
+python -m pytest mlops deploy
 ```
 
-The unit tests cover the gate rules, the smoke-test comparison and the GPU lock. They need no GPU, Docker or MLflow.
+The unit tests cover the gate rules, the smoke-test comparison, the GPU lock, and the parts of the Triton model that run without a GPU. They need no Docker or MLflow. `deploy` also needs torch and Pillow (see [requirements-ci.txt](../requirements-ci.txt)).
+
+GitHub Actions runs them on every pull request, together with flake8, a check of both Dockerfiles, and a check of the [monitoring](../deploy/monitoring/README.md) config ([ci.yml](../.github/workflows/ci.yml)). It does not evaluate or deploy models: that needs the GPU and stays on the serving machine. The repo is public, so do not attach that machine to it as a self-hosted runner: a pull request from anyone could then run code on it.

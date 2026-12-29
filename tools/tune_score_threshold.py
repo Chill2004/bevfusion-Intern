@@ -53,7 +53,7 @@ def match_counts(infos, results, dist):
         mask = np.isin(info["gt_names"], CLASSES) & info["valid_flag"]
         gt_xy, gt_cls = info["gt_boxes"][mask][:, :2], np.array([CLASSES.index(n) for n in info["gt_names"][mask]])
         boxes, scores, labels = r["boxes"], r["scores"], r["labels"]
-        rng = np.array([CLASS_RANGE[CLASSES[l]] for l in labels])
+        rng = np.array([CLASS_RANGE[CLASSES[c]] for c in labels])
         keep = np.hypot(boxes[:, 0], boxes[:, 1]) <= rng
         boxes, scores, labels = boxes[keep], scores[keep], labels[keep]
         gt_rng = np.array([CLASS_RANGE[CLASSES[c]] for c in gt_cls])

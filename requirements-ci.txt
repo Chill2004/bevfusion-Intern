@@ -1,0 +1,9 @@
+# What .github/workflows/ci.yml installs: lint and the unit tests that need no GPU.
+# torch is the CPU build of the version in docker/Dockerfile.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.1.2+cpu
+numpy==1.26.4
+Pillow<10
+pyquaternion
+pytest
+flake8

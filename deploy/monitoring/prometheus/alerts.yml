@@ -1,0 +1,20 @@
+groups:
+  - name: triton
+    rules:
+      - alert: TritonDown
+        expr: up{job="triton"} == 0
+        for: 2m
+        annotations:
+          summary: Triton has not answered for 2 minutes. Expected while the pipeline trains or evaluates a model.
+      - alert: RequestsFailing
+        expr: sum(increase(nv_inference_request_failure[5m])) > 0
+        annotations:
+          summary: Requests failed in the last 5 minutes.
+      - alert: SlowRequests
+        # Normal is about 0.7 s per request.
+        expr: >
+          sum(rate(nv_inference_request_duration_us[5m]))
+          / sum(rate(nv_inference_request_success[5m])) > 1e6
+        for: 5m
+        annotations:
+          summary: Requests took more than 1 s on average for 5 minutes.
