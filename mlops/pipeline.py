@@ -1,5 +1,6 @@
-"""Evaluate -> gate -> register -> deploy a BEVFusion checkpoint on Triton.
+"""Fine-tune -> evaluate -> gate -> register -> deploy a BEVFusion model on Triton.
 
+    python mlops/pipeline.py train          # fine-tune production, put the result in the inbox
     python mlops/pipeline.py run --checkpoint pretrained/bevfusion-det.pth
     python mlops/pipeline.py watch          # run for every checkpoint put in the inbox
     python mlops/pipeline.py status
@@ -11,8 +12,8 @@ compares it with the model in production (gate.json), stores it in the MLflow
 registry and, only if it passed, deploys it. Rejected models are registered
 too, tagged gate=failed, so there is a record of why.
 
-The GPU holds one model at a time, so production is down while a candidate is
-evaluated. It is started again afterwards, also when a step fails. A few scenes
+The GPU holds one model at a time, so production is down while a model is
+trained or evaluated. It is started again afterwards, also when a step fails. A few scenes
 are predicted first; a candidate far below production there is dropped early.
 
 Runs from .venv-mlops (requirements-mlops.txt) and drives Docker. The registry
@@ -26,6 +27,7 @@ import math
 import os
 import pickle
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -44,6 +46,7 @@ MODEL = "bevfusion"
 TRITON_IMAGE = "bevfusion-triton:24.05-sm75"
 EVAL_IMAGE = "bevfusion:py310-sm75"
 PROD, PREV, CANDIDATE = "bevfusion-triton", "bevfusion-triton-prev", "bevfusion-candidate"
+TRAINER = "bevfusion-train"
 FUSION = "configs/nuscenes/det/transfusion/secfpn/camera+lidar/swint_v0p075/convfuser.yaml"
 DATASETS = {
     "mini": REPO / "data" / "nuscenes",
@@ -126,9 +129,41 @@ def wait_ready(name, port, timeout=240):
     raise PipelineError(f"{name} did not become ready:\n" + "\n".join(lines[-6:]))
 
 
+def try_lock(f):
+    """Lock an open file without waiting. The system frees it if we are killed."""
+    try:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
+@contextlib.contextmanager
+def gpu_lock(path=REPO / "work_dirs" / "pipeline" / "gpu.lock", interval=5):
+    """Wait until no other pipeline command uses the containers, then hold them."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+") as f:
+        f.seek(0)
+        if not try_lock(f):
+            log("another pipeline command is using the GPU; waiting for it")
+            while not try_lock(f):
+                time.sleep(interval)
+        yield  # closing the file releases the lock
+
+
 @contextlib.contextmanager
 def production_paused():
-    """Free the GPU for a candidate, then bring production back."""
+    """Free the GPU for another model, then bring production back."""
+    with gpu_lock():
+        yield from _production_paused()
+
+
+def _production_paused():
     was_running = container_state(PROD) == "running"
     if was_running:
         log("pausing production to free the GPU")
@@ -136,12 +171,65 @@ def production_paused():
     try:
         yield
     finally:
-        if container_state(CANDIDATE):
-            sh("docker", "rm", "-f", CANDIDATE)
+        for name in (CANDIDATE, TRAINER):
+            if container_state(name):
+                sh("docker", "rm", "-f", name)
         if was_running:
             sh("docker", "start", PROD)
             wait_ready(PROD, 8000)
             log("production is serving again")
+
+
+# --- Train -------------------------------------------------------------------
+
+def record_of(checkpoint):
+    """The training record that `train` writes beside a checkpoint."""
+    return Path(checkpoint).with_suffix(".train.json")
+
+
+def cmd_train(args):
+    """Fine-tune a registered model and put the result in the inbox."""
+    reg = Registry()
+    base = reg.get(args.version) if args.version else reg.alias("champion")
+    if not base:
+        raise PipelineError("nothing in production yet; pass --version")
+    config, source = base.tags["config"], reg.checkpoint(base)
+    if is_camera_only(config):
+        raise PipelineError("fine-tuning was only set up for the fusion model")
+    name = f"finetune-v{base.version}-{datetime.now():%Y%m%d-%H%M%S}"
+    out = REPO / "work_dirs" / "train" / name
+    out.mkdir(parents=True)
+    checkpoint = out / f"{name}.pth"
+
+    cmd = ["docker", "run", "--name", TRAINER, "--gpus", "all", "--shm-size", "4g",
+           "-v", f"{REPO.as_posix()}:/workspace/bevfusion", "-v", f"{source.parent.as_posix()}:/base:ro",
+           "-e", "PYTHONPATH=/workspace/bevfusion", "-w", "/workspace/bevfusion", EVAL_IMAGE,
+           "python", "tools/finetune.py", config, "--load-from", f"/base/{source.name}",
+           "--out", checkpoint.relative_to(REPO).as_posix(), "--epochs", args.epochs, "--lr", args.lr]
+    if args.iters:
+        cmd += ["--iters", args.iters]
+    log(f"fine-tuning version {base.version} on the nuScenes-mini train split")
+    with production_paused(), open(out / "train.log", "w", encoding="utf-8") as f:
+        p = subprocess.Popen([str(c) for c in cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             text=True, encoding="utf-8", errors="replace", cwd=REPO)
+        for line in p.stdout:
+            f.write(line)
+            if re.match(r"\d+ samples|step |saved ", line):
+                log(line.strip())
+        if p.wait():
+            raise PipelineError(f"training failed, see {out / 'train.log'}")
+
+    record = json.loads(record_of(checkpoint).read_text())
+    record = {"base_version": int(base.version), "base_sha256": base.tags["sha256"], **record}
+    record_of(checkpoint).write_text(json.dumps(record, indent=1))
+    inbox = Path(args.inbox).resolve()
+    inbox.mkdir(parents=True, exist_ok=True)
+    # The record goes first and the .pth gets its name last: the watcher never sees half of it.
+    shutil.copy(record_of(checkpoint), inbox)
+    shutil.copy(checkpoint, inbox / f"{name}.part")
+    os.replace(inbox / f"{name}.part", inbox / checkpoint.name)
+    log(f"new checkpoint in {inbox}; `watch` takes it from there")
+    return 0
 
 
 # --- Evaluate ----------------------------------------------------------------
@@ -345,6 +433,10 @@ class Registry:
             "git_commit": commit + ("-dirty" if dirty else ""),
             "triton_image": sh("docker", "image", "inspect", TRITON_IMAGE, "--format", "{{.Id}}"),
         }
+        record = out / "train.json"
+        training = json.loads(record.read_text()) if record.exists() else {}
+        if training:
+            tags["base_version"] = str(training["base_version"])
         run = self.client.create_run(self.experiment, run_name=out.name, tags=tags)
         rid = run.info.run_id
         try:
@@ -356,6 +448,12 @@ class Registry:
                     self.client.log_metric(rid, f"ap_{name}", ap)
             self.client.log_param(rid, "config", config)
             self.client.log_param(rid, "dataset", metrics["dataset"])
+            for key in ("base_version", "steps", "lr", "frozen", "samples"):
+                if key in training:
+                    self.client.log_param(rid, f"train_{key}", training[key])
+            for step, loss in enumerate(training.get("losses", ())):
+                if step % 10 == 0:
+                    self.client.log_metric(rid, "train_loss", loss, step=step)
             (out / "gate.json").write_text(json.dumps(checks, indent=1))
             for f in sorted(out.iterdir()):
                 self.client.log_artifact(rid, str(f), "evaluation")
@@ -396,6 +494,11 @@ def smoke_test(reg, version):
 
 def deploy(reg, version, force=False):
     """Swap production to a version; put the old container back if that fails."""
+    with gpu_lock():
+        _deploy(reg, version, force)
+
+
+def _deploy(reg, version, force):
     if version.tags.get("retired"):
         raise PipelineError(f"version {version.version} is retired; not deploying")
     if version.tags.get("gate") != "passed" and not force:
@@ -490,6 +593,9 @@ def run_checkpoint(args, out):
     if baseline and not quick_only(wanted):  # mini is quick enough without a screening
         with open(reg.file(baseline, "evaluation/predictions.pkl"), "rb") as f:
             boxes = pickle.load(f)
+    if record_of(checkpoint).exists():  # made by `train`: keep its history in the registry
+        out.mkdir(parents=True, exist_ok=True)
+        shutil.copy(record_of(checkpoint), out / "train.json")
     try:
         metrics = evaluate(checkpoint, args.config, args.dataset, out, boxes, limits["max_screen_map_drop"])
         checks = gate.check(metrics, reg.metrics(baseline) if baseline else None, limits)
@@ -561,7 +667,10 @@ def cmd_watch(args):
                 log(f"ERROR: {e}")
             worst = max(worst, code)
             target = inbox / {0: "done", 1: "error", 2: "rejected"}[code] / f"{stamp}-{path.name}"
+            record = record_of(path)
             path.rename(target)
+            if record.exists():
+                record.rename(record_of(target))
             result = out / "result.json"
             text = result.read_text(encoding="utf-8") if result.exists() else "{}"
             record = json.loads(text)
@@ -648,6 +757,13 @@ def main():
     p = sub.add_parser("run", help="evaluate, gate, register and deploy a checkpoint")
     p.add_argument("--checkpoint", required=True)
     p.set_defaults(func=cmd_run)
+    t = sub.add_parser("train", help="fine-tune a model on nuScenes-mini and put it in the inbox")
+    t.add_argument("--version", help="registered version to start from (default: production)")
+    t.add_argument("--epochs", type=int, default=1)
+    t.add_argument("--iters", type=int, help="stop after this many steps instead (for a quick test)")
+    t.add_argument("--lr", type=float, default=6e-6)
+    t.add_argument("--inbox", default=str(INBOX))
+    t.set_defaults(func=cmd_train)
     w = sub.add_parser("watch", help="do that for every checkpoint put in the inbox folder")
     w.add_argument("--inbox", default=str(INBOX))
     w.add_argument("--interval", type=float, default=30, help="seconds between two looks")

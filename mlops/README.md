@@ -1,4 +1,4 @@
-# Model pipeline: evaluate, gate, register, deploy
+# Model pipeline: train, evaluate, gate, register, deploy
 
 One command takes a BEVFusion checkpoint to production on Triton, and stops it if it is worse than the model already there.
 
@@ -8,6 +8,7 @@ python mlops/pipeline.py run --checkpoint pretrained/bevfusion-det.pth
 
 | Step | What happens |
 | --- | --- |
+| Train (optional) | `train` fine-tunes a registered model on nuScenes-mini and puts the result in the inbox. |
 | Screen | Triton serves the candidate and predicts 3 of the 37 scenes. If its mAP there is more than 0.1 below production, it is rejected after about 3 minutes instead of 25. |
 | Evaluate | Triton serves the candidate, `client.py` predicts every sample, and the nuScenes evaluation scores the boxes. |
 | Gate | `gate.py` compares the scores with those of the production model, using the limits in `gate.json`. |
@@ -23,6 +24,19 @@ python mlops/pipeline.py watch
 ```
 
 This runs the pipeline for every `.pth` file put in `../model-inbox` (`--inbox` changes the folder). It looks every 30 seconds, waits until a file is completely copied, and handles files one at a time. The checkpoint then moves to `done/`, `rejected/` or `error/` with the result in a `.json` beside it. `--once` handles what is there and stops; it skips files that changed in the last 10 seconds.
+
+## Training
+
+```bash
+python mlops/pipeline.py watch     # in one terminal
+python mlops/pipeline.py train     # in another
+```
+
+`train` starts from the production model (`--version` picks another), runs [tools/finetune.py](../tools/finetune.py) on the 323 training samples of nuScenes-mini, and puts the new checkpoint in the inbox. `watch` then evaluates it like any other. The settings and losses travel along in a `.train.json` file and end up in MLflow, with the version the model was trained from.
+
+The settings are made for a 4 GB GPU: batch size 1, FP32, Swin backbone and BatchNorm statistics frozen (12.3 M of 39.8 M parameters are trained), peak memory 2.7 GB, about 2 s per step. The learning rate of 6e-6 is the 2e-4 of the original config, which assumes a batch of 32, scaled to a batch of 1.
+
+Do not expect a better model: the pretrained checkpoint has already seen the full nuScenes training set, which includes these samples. The step shows that the pipeline works from end to end. In the first full run (36 minutes), the fine-tuned model scored mAP 0.645 / NDS 0.690 against 0.658 / 0.702 in production, and the gate rejected it.
 
 ## Setup
 
@@ -100,9 +114,9 @@ python tools/make_val_subset.py --meta <full> --sources <full> data/nuscenes --e
 
 ## Limitations
 
-- **Production is down during evaluation and deployment.** A 4 GB GPU holds one model, so the pipeline pauses production and starts it again afterwards. We tried running both at once: production crashed with signal 11 within minutes. With a second GPU the candidate could run beside it.
+- **Production is down during training, evaluation and deployment.** A 4 GB GPU holds one model, so the pipeline pauses production during training and evaluation and starts it again afterwards. We tried running both at once: production crashed with signal 11 within minutes. With a second GPU the candidate could run beside it.
 - **Only the model is versioned, not the serving code.** The container mounts the repo, so it runs the code that is checked out. The commit is recorded with each version, and `deploy` prints a note when it differs.
-- **Run one pipeline at a time.** Nothing locks the containers.
+- **One command uses the GPU at a time.** `train`, `run`, `watch` and `deploy` take a lock (`work_dirs/pipeline/gpu.lock`); the next one waits. The lock does not know about other programs on the GPU.
 
 ## Tests
 
@@ -110,4 +124,4 @@ python tools/make_val_subset.py --meta <full> --sources <full> data/nuscenes --e
 python -m pytest mlops
 ```
 
-The unit tests cover the gate rules and the smoke-test comparison. They need no GPU, Docker or MLflow.
+The unit tests cover the gate rules, the smoke-test comparison and the GPU lock. They need no GPU, Docker or MLflow.
