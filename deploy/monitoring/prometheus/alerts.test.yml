@@ -48,3 +48,11 @@ tests:
         alertname: SlowRequests
         exp_alerts:
           - exp_annotations: {summary: Requests took more than 1 s on average for 5 minutes.}
+
+  - name: one slow request a minute is too few to judge
+    interval: 1m
+    input_series:
+      - {series: nv_inference_request_success, values: 0+1x20}
+      - {series: nv_inference_request_duration_us, values: 0+2500000x20}
+    alert_rule_test:
+      - {eval_time: 14m, alertname: SlowRequests}
