@@ -156,6 +156,8 @@ class TritonPythonModel:
         camera_backend = param("CAMERA_BACKEND", "torch")
         if camera_backend not in ("torch", "tensorrt"):
             raise ValueError(f"CAMERA_BACKEND must be torch or tensorrt, not {camera_backend}")
+        if not camera_cfg:  # LiDAR-only: no camera encoder to replace
+            camera_backend = "none"
         if camera_backend == "tensorrt":  # before the model takes the GPU memory a build needs
             from trt_camera import replace_camera_encoder
 
@@ -193,7 +195,7 @@ class TritonPythonModel:
         self.tta_passes = tta.parse_passes(param("TTA", "none"))
         self.class_names = list(cfg.object_classes)
         self.camera_cache = None
-        if self.tta_passes and "camera" in cfg.model.encoders:
+        if self.tta_passes and camera_cfg:
             camera = self.model.encoders.camera
             self.camera_cache = tta.CameraFeatureCache([camera.backbone, camera.neck])
 
