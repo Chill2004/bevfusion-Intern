@@ -1,0 +1,11 @@
+# Environment for mlops/pipeline.py (evaluate -> gate -> register -> deploy).
+# Kept apart from .venv so MLflow's dependencies cannot disturb the pins there.
+# numpy stays on 1.x: the evaluation image cannot read pickles written by numpy 2.
+#
+#   py -3.10 -m venv .venv-mlops
+#   .\.venv-mlops\Scripts\python.exe -m pip install -r requirements-mlops.txt
+mlflow==3.18.2
+numpy==1.26.4
+pyquaternion
+tritonclient[http]
+pytest

@@ -24,6 +24,12 @@ def main():
     ap.add_argument("--meta", required=True)
     ap.add_argument("--sources", nargs="+", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--exclude-mini-train", action="store_true",
+                    help="leave out the val scenes that nuScenes-mini uses for "
+                         "training; needed to judge models fine-tuned on mini")
+    ap.add_argument("--scenes", nargs="+", metavar="scene-NNNN",
+                    help="take only these scenes (default: every val scene we "
+                         "have); stops if one of them is not complete")
     args = ap.parse_args()
     src = os.path.join(args.meta, "v1.0-trainval")
     dst = os.path.join(args.out, "v1.0-trainval")
@@ -54,6 +60,13 @@ def main():
         return None
 
     val = set(splits.val)
+    if args.exclude_mini_train:
+        val -= set(splits.mini_train)
+    if args.scenes:
+        unknown = set(args.scenes) - val
+        if unknown:
+            raise SystemExit(f"not usable val scenes: {sorted(unknown)}")
+        val = set(args.scenes)
     scenes = cut("scene", lambda d: d["name"] in val)
     scene_tokens = {s["token"] for s in scenes}
     samples = cut("sample", lambda d: d["scene_token"] in scene_tokens)
@@ -70,6 +83,9 @@ def main():
                 links[name] = (path, scene_of[d["sample_token"]])
             else:
                 missing[scene_of[d["sample_token"]]] += 1
+    if args.scenes and missing:
+        raise SystemExit("files missing: " + ", ".join(
+            f"{s['name']} {missing[s['token']]}" for s in scenes if missing[s["token"]]))
     scenes = [s for s in scenes if not missing[s["token"]]]
     scene_tokens = {s["token"] for s in scenes}
     samples = [s for s in samples if s["scene_token"] in scene_tokens]

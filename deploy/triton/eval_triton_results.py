@@ -6,6 +6,7 @@ Run inside the BEVFusion image (needs mmdet3d):
 """
 
 import argparse
+import json
 import pickle
 
 import torch
@@ -21,6 +22,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("config")
     parser.add_argument("results")
+    parser.add_argument("--json", help="also write the metrics to this file")
     args = parser.parse_args()
 
     configs.load(args.config, recursive=True)
@@ -41,7 +43,11 @@ def main():
                 labels_3d=torch.from_numpy(r["labels"]).long(),
             )
         )
-    print(dataset.evaluate(outputs, metric="bbox"))
+    metrics = dataset.evaluate(outputs, metric="bbox")
+    print(metrics)
+    if args.json:
+        with open(args.json, "w") as f:
+            json.dump(metrics, f, indent=1)
 
 
 if __name__ == "__main__":
