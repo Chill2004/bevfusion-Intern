@@ -71,7 +71,7 @@ mlflow ui --backend-store-uri sqlite:///D:/vinfast/mlflow/mlflow.db   # http://l
 | `max_map_drop`, `max_nds_drop` | 0.01 | Largest allowed drop. |
 | `max_class_ap_drop` | 0.01 to 0.08 | Largest allowed AP drop, set per class. |
 | `min_class_objects` | 200 | Classes with fewer objects are not judged on their own, because their AP moves by chance. |
-| `max_latency_ratio` | 1.3 | Median request latency against production, as measured when each was evaluated. |
+| `max_latency_ratio` | 1.3 | Median request latency against production, as measured when each was evaluated. After a change that makes serving faster or slower, run `rebaseline`. |
 
 ### Where the limits come from
 
@@ -116,6 +116,7 @@ python tools/make_val_subset.py --meta <full> --sources <full> data/nuscenes --e
 
 - **Production is down during training, evaluation and deployment.** A 4 GB GPU holds one model, so the pipeline pauses production during training and evaluation and starts it again afterwards. We tried running both at once: production crashed with signal 11 within minutes. With a second GPU the candidate could run beside it.
 - **Only the model is versioned, not the serving code.** The container mounts the repo, so it runs the code that is checked out. The commit is recorded with each version, and `deploy` prints a note when it differs.
+- **The first start of a new model is slow.** Triton builds a TensorRT engine for its weights, which adds about 100 s to an evaluation. The deployment reuses the engine.
 - **One command uses the GPU at a time.** `train`, `run`, `watch` and `deploy` take a lock (`work_dirs/pipeline/gpu.lock`); the next one waits. The lock does not know about other programs on the GPU.
 
 ## Tests

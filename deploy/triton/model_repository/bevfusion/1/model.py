@@ -143,12 +143,25 @@ class TritonPythonModel:
 
         self.device = torch.device("cuda", int(args["model_instance_device_id"]))
         torch.cuda.set_device(self.device)
+        # Without a cap PyTorch keeps more cached memory than a 4 GB GPU has. On WSL the
+        # driver then moves some of it to system RAM, without an error but much slower.
+        memory_fraction = float(param("MEMORY_FRACTION", "1.0"))
+        torch.cuda.set_per_process_memory_fraction(memory_fraction, self.device)
         model = build_model(cfg.model, test_cfg=cfg.get("test_cfg"))
         load_checkpoint(model, checkpoint_path, map_location="cpu")
-        self.model = model.to(self.device).eval()
 
-        # gpu_images.py and tta.py sit next to this file.
+        # gpu_images.py, trt_camera.py and tta.py sit next to this file.
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+        camera_backend = param("CAMERA_BACKEND", "torch")
+        if camera_backend not in ("torch", "tensorrt"):
+            raise ValueError(f"CAMERA_BACKEND must be torch or tensorrt, not {camera_backend}")
+        if camera_backend == "tensorrt":  # before the model takes the GPU memory a build needs
+            from trt_camera import replace_camera_encoder
+
+            cache = os.path.join(repo_root, param("TRT_CACHE", "work_dirs/trt_cache"))
+            replace_camera_encoder(model, cfg.image_size, cache, pb_utils.Logger.log_info)
+        self.model = model.to(self.device).eval()
 
         self.gpu_images = None
         if param("IMAGE_PREPROCESS", "gpu") == "gpu":
@@ -192,7 +205,8 @@ class TritonPythonModel:
         pb_utils.Logger.log_info(
             f"BEVFusion loaded: config={config_path} checkpoint={checkpoint_path} "
             f"lidar={self.uses_lidar} device={self.device} "
-            f"image_preprocess={'gpu' if self.gpu_images else 'cpu'} "
+            f"image_preprocess={'gpu' if self.gpu_images else 'cpu'} camera_backend={camera_backend} "
+            f"memory_fraction={memory_fraction} "
             f"tta={','.join(self.tta_passes) or 'none'}"
         )
 

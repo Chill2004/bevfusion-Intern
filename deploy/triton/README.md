@@ -43,6 +43,8 @@ docker run -d --name bevfusion-triton --gpus all --shm-size 4g \
 curl localhost:8000/v2/health/ready      # 200 when the model is loaded (~30 s)
 ```
 
+The first start with a new checkpoint takes about 100 s longer, because it builds a TensorRT engine (see [TensorRT camera encoder](#tensorrt-camera-encoder)). After an update of the repo, rebuild the image as well: an image without the TensorRT bindings cannot load the model, unless you add `-e BEVFUSION_CAMERA_BACKEND=torch`.
+
 To serve the camera-only model instead, add these flags to `docker run`:
 
 ```bash
@@ -109,12 +111,14 @@ Measured on nuScenes-mini val (81 samples), FP32, GTX 1650 Ti 4 GB.
 
 | Model | Offline `tools/test.py` | Through Triton | Latency per request | GPU memory |
 | --- | --- | --- | --- | --- |
-| Camera+LiDAR fusion | mAP 0.5838 / NDS 0.5848 | mAP 0.5848 / NDS 0.5834 | ~0.79 s (first version ~1.2 s) | ~3.9 GB |
-| Camera-only | mAP 0.3349 / NDS 0.3828 | mAP 0.3352 / NDS 0.3838 | ~0.46 s | ~3.2 GB (incl. Triton) |
+| Camera+LiDAR fusion | mAP 0.5838 / NDS 0.5848 | mAP 0.5848 / NDS 0.5834 | ~0.68 s (first version ~1.2 s) | ~3.5 GB |
+| Camera-only | mAP 0.3349 / NDS 0.3828 | mAP 0.3352 / NDS 0.3838 | ~0.36 s | ~3.2 GB (incl. Triton) |
 
 **Why Triton and offline differ slightly.** The server resizes images on the GPU (see *GPU image preprocessing* below), which moves mAP by less than 0.001. With `IMAGE_PREPROCESS=cpu`, camera-only matches the offline run exactly. Fusion also differs because `LoadPointsFromMultiSweeps` picks 9 of the 10 available sweeps at random in `tools/test.py`, while `client.py` takes the first 9.
 
 **FP16 is off** (`fp16 = None` in `model.py`). On the GTX 1650 Ti, FP16 gives NaN after the LSS view transform.
+
+The accuracy was measured with the camera encoder in PyTorch. With TensorRT, the scores on 1491 samples are the same (see below). The latency is the median with TensorRT and the memory cap.
 
 **Latency** is measured end to end from the client. It includes HTTP transfer of the images and points.
 
@@ -134,7 +138,7 @@ The table shows fusion, averaged over 78 warm requests with profiling on:
 | Everything else | 125 ms | 125 ms | 114 ms |
 | **Client request** | **1178 ms** | **899 ms** | **802 ms** |
 
-With profiling off, a fusion request takes 791 ms and a camera-only request 463 ms (warm mean over 78 requests).
+With profiling off, a fusion request then took 791 ms and a camera-only request 463 ms (warm mean over 78 requests).
 
 HTTP transfer takes about 45 ms. The raw numbers are in [`result/fusion/profiling/`](../../result/fusion/profiling).
 
@@ -148,6 +152,33 @@ HTTP transfer takes about 45 ms. The raw numbers are in [`result/fusion/profilin
 nvJPEG (`torchvision.io.decode_jpeg` on CUDA) was tried for decoding. On this GPU it was no faster than PIL, because its Huffman stage runs on the CPU, and it differed from libjpeg by up to ~25 levels at edges. `IMAGE_PREPROCESS=cpu` restores the original PIL steps. Its results match the previous version within run-to-run noise.
 
 Per-class AP, ground-truth counts and the full logs are in [`result/`](../../result/README.md).
+
+## TensorRT camera encoder
+
+By default (`CAMERA_BACKEND=tensorrt` in `config.pbtxt`), Swin-T and its FPN neck run as a TensorRT FP32 engine. The other parts stay in PyTorch. `MEMORY_FRACTION=0.7` caps the GPU memory that PyTorch may keep. The two settings work together:
+
+| Setup (fusion) | Median latency, round 1 / 2 | Slowest request |
+| --- | --- | --- |
+| PyTorch | 805 / 804 ms | 1364 ms |
+| PyTorch + memory cap | 731 / 731 ms | 1007 ms |
+| **TensorRT + memory cap** | **683 / 679 ms** | **763 ms** |
+
+This is the median over 78 warm mini val requests, with the setups run in turn, twice. On the 1491 samples of the pipeline's `valext` set, TensorRT scores mAP 0.6580 / NDS 0.7024, the same as PyTorch. No class AP moves by more than 0.001.
+
+**Why the cap.** On WSL, the driver does not report an error when the 4 GB are full. It moves memory to system RAM, and everything that touches it slows down. With TensorRT and no cap, the camera encoder got faster but DepthLSS went from about 165 to 280 ms, so requests were slower than before. At 0.6 the fusion model runs out of memory. On a GPU with more memory, the cap is probably not needed; set it to 1.0.
+
+**Engines.** `trt_camera.py` exports the encoder to ONNX and builds the engine on the first start with a checkpoint, in about 100 s. Engines are kept in `work_dirs/trt_cache` (about 130 MB each). The file name is a hash of the weights, input size, GPU model and TensorRT version, so a new checkpoint or another GPU gets its own engine. Old ones are not removed automatically; you can delete the folder at any time.
+
+**FP16** was not worth it here: 130 ms against 133 ms for the encoder alone, and the build took 8 times as long.
+
+`-e BEVFUSION_CAMERA_BACKEND=torch` goes back to PyTorch. To compare the engine with PyTorch on real images, stop the server and run this in the Triton image:
+
+```bash
+python3 tools/check_trt_camera.py configs/nuscenes/det/transfusion/secfpn/camera+lidar/swint_v0p075/convfuser.yaml \
+    pretrained/bevfusion-det.pth
+```
+
+The mean relative error of the features was 1e-6. The logs are in [`result/fusion/tensorrt/`](../../result/fusion/tensorrt).
 
 ## Test-time augmentation (flip TTA)
 
@@ -178,7 +209,7 @@ Fusion results on nuScenes-mini val (81 samples) through Triton, with profiling 
 | `none,h` | 0.5936 | 0.5918 | 1286 ms |
 | `flip` (4 passes) | **0.5961** | **0.5955** | 2237 ms |
 
-The control matches the baseline. So the gain comes from the flips, not from the merging, and the feature cache does not change the result.
+These latencies were measured before the TensorRT engine; with it, `flip` takes about 2.0 s. The control matches the baseline. So the gain comes from the flips, not from the merging, and the feature cache does not change the result.
 
 With four passes:
 - mAOE drops from 0.477 to 0.441.

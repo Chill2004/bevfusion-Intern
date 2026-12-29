@@ -24,6 +24,9 @@ RUN apt-get update && apt-get install -yq --no-install-recommends \
 
 COPY --from=bevfusion /usr/local/lib/python3.10/dist-packages /usr/local/lib/python3.10/dist-packages
 
+# Python bindings for the TensorRT 10.0.1 that this Triton release ships.
+RUN pip3 install --no-cache-dir --no-deps tensorrt-cu12-bindings==10.0.1
+
 # See docker/Dockerfile: libfabric aborts on fork() without it.
 ENV RDMAV_FORK_SAFE=1 \
     PYTHONPATH=/workspace/bevfusion

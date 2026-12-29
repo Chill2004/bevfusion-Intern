@@ -1,0 +1,29 @@
+[11:29:43] pausing production to free the GPU
+[11:31:25] torch      round 1: median 805 ms, p95 894 ms, max 1317; ready 3878 MiB
+[11:32:53] torch+cap  round 1: median 731 ms, p95 788 ms, max 819; ready 3894 MiB
+[11:34:14] trt+cap    round 1: median 683 ms, p95 737 ms, max 763; ready 3544 MiB
+[11:35:41] torch      round 2: median 804 ms, p95 871 ms, max 1364; ready 3878 MiB
+[11:37:01] torch+cap  round 2: median 731 ms, p95 796 ms, max 1007; ready 3894 MiB
+[11:38:17] trt+cap    round 2: median 679 ms, p95 723 ms, max 746; ready 3544 MiB
+[11:38:31] production is serving again
+[11:38:33] pausing production to free the GPU
+[11:38:37] serving the candidate bevfusion-det.pth
+[11:38:51] predicting 1491 samples of valext
+[11:56:55] production is serving again
+[11:56:55] scoring with the nuScenes evaluation
+[11:58:51] mAP 0.6580  NDS 0.7024  median latency 659 ms
+pass metrics are finite mAP 0.6580338661184463, NDS 0.7024404978748235, latency 658.9 ms
+pass same evaluation samples candidate valext-1491-6ef8de08, production valext-1491-6ef8de08
+pass mAP drop <= 0.01 0.6580 -> 0.6580 (+0.0000)
+pass NDS drop <= 0.01 0.7024 -> 0.7024 (+0.0000)
+pass car AP drop <= 0.01 0.895 -> 0.895 (+0.000), 19181 objects
+pass truck AP drop <= 0.035 0.642 -> 0.642 (+0.000), 4751 objects
+pass construction_vehicle AP drop <= 0.08 0.302 -> 0.302 (+0.000), 637 objects
+pass bus AP drop <= 0.04 0.669 -> 0.669 (+0.000), 830 objects
+pass trailer AP drop <= 0.07 0.388 -> 0.388 (-0.000), 1644 objects
+pass barrier AP drop <= 0.035 0.776 -> 0.776 (-0.000), 4964 objects
+pass motorcycle AP drop <= 0.04 0.730 -> 0.730 (+0.000), 797 objects
+pass bicycle AP drop <= 0.045 0.568 -> 0.569 (+0.000), 318 objects
+pass pedestrian AP drop <= 0.01 0.889 -> 0.889 (+0.000), 7533 objects
+pass traffic_cone AP drop <= 0.03 0.722 -> 0.722 (+0.000), 2447 objects
+pass latency <= 1.3x 747 -> 659 ms (0.88x)
