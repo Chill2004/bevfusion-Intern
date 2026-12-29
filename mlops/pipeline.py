@@ -112,7 +112,7 @@ def start_triton(name, checkpoint, config, port, version=""):
     sh(*cmd)
 
 
-def wait_ready(name, port, timeout=240):
+def wait_ready(name, port, timeout=480):  # a new checkpoint first gets its TensorRT engine built, ~100 s
     url = f"http://localhost:{port}/v2/models/{MODEL}/ready"
     end = time.time() + timeout
     while time.time() < end:

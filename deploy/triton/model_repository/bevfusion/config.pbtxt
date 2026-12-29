@@ -85,6 +85,13 @@ parameters: { key: "IMAGE_PREPROCESS" value: { string_value: "gpu" } }
 # Test-time augmentation (tta.py): "none", "flip" (all of none,h,v,hv) or a comma list.
 # Each pass mirrors the BEV scene, runs the model and the boxes are merged.
 parameters: { key: "TTA" value: { string_value: "none" } }
+# "tensorrt": Swin-T and its neck run as a TensorRT engine (trt_camera.py), built on the first
+# start with a checkpoint and cached in TRT_CACHE; "torch": PyTorch, no engine needed.
+parameters: { key: "CAMERA_BACKEND" value: { string_value: "tensorrt" } }
+parameters: { key: "TRT_CACHE" value: { string_value: "work_dirs/trt_cache" } }
+# Largest share of the GPU memory PyTorch may keep. Chosen for 4 GB: 0.6 is too little for the
+# fusion model, and without a cap memory spills to system RAM on WSL and requests slow down.
+parameters: { key: "MEMORY_FRACTION" value: { string_value: "0.7" } }
 
 # The Python backend runs model.py with the image's python3 (3.10), where the
 # BEVFusion packages are installed (see deploy/triton/Dockerfile).
