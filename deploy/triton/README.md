@@ -180,6 +180,39 @@ python3 tools/check_trt_camera.py configs/nuscenes/det/transfusion/secfpn/camera
 
 The mean relative error of the features was 1e-6. The logs are in [`result/fusion/tensorrt/`](../../result/fusion/tensorrt).
 
+## Camera to BEV without the big product
+
+DepthLSS turns camera features into a bird's-eye-view grid. For ~2 million points (6 cameras x 118 depths x 32 x 88 pixels) it multiplied an 80-channel feature by a depth weight, stored the result (640 MB), copied it several times, and summed it per grid cell. The convolutions around this take only 15 ms, so TensorRT would not have helped.
+
+| Part of DepthLSS | Before | After |
+| --- | --- | --- |
+| Position of every point | 38 ms | 8 ms |
+| Product and sum per cell | 64 ms | 16 ms |
+| **Whole step** | **133 ms** | **54 ms** |
+
+- **Sum.** The sum per cell is a sparse matrix (cells x pixels, holding the depth weights) times the pixel features. `bev_pool_sparse` in `mmdet3d/models/vtransforms/base.py` computes it that way and never stores the product.
+- **Positions.** `rotate` applies each camera's matrix to all its points at once, not to one point at a time.
+
+Training still uses the original CUDA op, because the sparse version is only used when gradients are off.
+
+Through Triton, on every second mini val sample, old and new run in turn, twice:
+
+| Fusion | Before | After |
+| --- | --- | --- |
+| Median request latency, round 1 / 2 | 654 / 662 ms | 539 / 544 ms |
+| GPU memory in use | 3.5 GB | 2.6 GB |
+
+On the 1491 samples of `valext`, mAP stays at 0.6579 and NDS moves from 0.7024 to 0.7023; no class AP moves by more than 0.0005. Camera-only drops from 358 to 282 ms, with the same mAP and NDS on mini.
+
+The two versions differ by 0.01-0.4% per sample. The original op differs by as much from itself, because it adds in a random order. To compare them, stop the server and run this in the Triton image:
+
+```bash
+python3 tools/check_bev_pool.py configs/nuscenes/det/transfusion/secfpn/camera+lidar/swint_v0p075/convfuser.yaml \
+    pretrained/bevfusion-det.pth
+```
+
+The log is in [`result/fusion/depthlss/`](../../result/fusion/depthlss).
+
 ## Test-time augmentation (flip TTA)
 
 Set `TTA` in `config.pbtxt` or with `-e BEVFUSION_TTA=...` on `docker run`. The default is `none`.
