@@ -13,6 +13,7 @@ info file written by tools/create_data.py.
 """
 
 import argparse
+import json
 import os
 import pickle
 import time
@@ -122,6 +123,7 @@ def main():
     parser.add_argument("--camera-only", action="store_true", help="do not send POINTS")
     parser.add_argument("--score", type=float, default=0.3, help="print boxes above this score")
     parser.add_argument("--out", help="save raw results (token -> boxes/scores/labels) to a pickle")
+    parser.add_argument("--stats", help="save the request latencies (ms) to this JSON file")
     args = parser.parse_args()
 
     with open(args.info, "rb") as f:
@@ -160,6 +162,9 @@ def main():
     if len(latencies) > 1:
         print(f"{len(latencies)} samples, mean request latency {np.mean(latencies) * 1000:.0f} ms "
               f"(first {latencies[0] * 1000:.0f} ms), mean time reading inputs {np.mean(prep) * 1000:.0f} ms")
+    if args.stats:
+        with open(args.stats, "w") as f:
+            json.dump({"latency_ms": [round(x * 1000, 1) for x in latencies]}, f)
     if args.out:
         os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
         with open(args.out, "wb") as f:

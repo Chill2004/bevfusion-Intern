@@ -1,0 +1,19 @@
+{
+  "max_screen_map_drop": 0.1,
+  "max_map_drop": 0.01,
+  "max_nds_drop": 0.01,
+  "max_class_ap_drop": {
+    "car": 0.01,
+    "truck": 0.035,
+    "construction_vehicle": 0.08,
+    "bus": 0.04,
+    "trailer": 0.07,
+    "barrier": 0.035,
+    "motorcycle": 0.04,
+    "bicycle": 0.045,
+    "pedestrian": 0.01,
+    "traffic_cone": 0.03
+  },
+  "min_class_objects": 200,
+  "max_latency_ratio": 1.3
+}

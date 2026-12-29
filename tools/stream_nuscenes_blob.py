@@ -77,6 +77,32 @@ class ResumingReader:
         return b""
 
 
+class PieceReader:
+    """Sequential reader over an archive downloaded in pieces (p0000, p0001, ...).
+
+    It waits for a piece that is not there yet, so it can run during the download.
+    """
+
+    def __init__(self, folder, total):
+        self.folder, self.total, self.pos = folder, total, 0
+        self.index, self.file = 0, None
+
+    def read(self, size):
+        while self.pos < self.total:
+            if self.file is None:
+                path = os.path.join(self.folder, f"p{self.index:04d}")
+                while not os.path.exists(path):
+                    time.sleep(5)
+                self.file = open(path, "rb")
+            data = self.file.read(size)
+            if data:
+                self.pos += len(data)
+                return data
+            self.file.close()
+            self.file, self.index = None, self.index + 1
+        return b""
+
+
 def index_files(root):
     """Return {filename: scene index} for keyframes and LiDAR, and scenes."""
     meta = os.path.join(root, "v1.0-trainval")
@@ -103,10 +129,15 @@ def index_files(root):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--root", required=True)
-    ap.add_argument("--url-file", required=True)
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument("--url-file")
+    src.add_argument("--pieces", help="folder with the archive cut into p0000, p0001, ...")
+    ap.add_argument("--total", type=int, help="archive size in bytes, with --pieces")
     ap.add_argument("--part", type=int, required=True)
     ap.add_argument("--wait", type=float, default=10, help="retry delay, s")
     args = ap.parse_args()
+    if args.pieces and not args.total:
+        ap.error("--pieces needs --total")
 
     files, scenes = index_files(args.root)
     val = set(splits.val)
@@ -117,7 +148,8 @@ def main():
     print(f"part {args.part}: expecting {len(wanted)} files to keep",
           flush=True)
 
-    reader = ResumingReader(args.url_file, wait=args.wait)
+    reader = (PieceReader(args.pieces, args.total) if args.pieces
+              else ResumingReader(args.url_file, wait=args.wait))
     seen = kept = kept_bytes = known = 0
     where = Counter()
     start = last = time.time()
