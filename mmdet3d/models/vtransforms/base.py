@@ -8,6 +8,28 @@ from mmdet3d.ops import bev_pool
 
 __all__ = ["BaseTransform", "BaseDepthTransform"]
 
+class LiftedFeatures:
+    """Camera features before the depth outer product.
+
+    depth is [B * N, D, H, W], the weight of each depth bin per pixel;
+    context is [B * N, C, H, W].
+    """
+
+    def __init__(self, depth, context):
+        self.depth, self.context = depth, context
+
+
+def rotate(points, rots):
+    """Rotate [B, N, D, H, W, 3] points, with one [3, 3] matrix per camera.
+
+    The matrix is applied to all points of a camera in one multiplication.
+    Broadcasting it to one small multiplication per point is ten times slower.
+    """
+    B, N = points.shape[:2]
+    rots = rots.expand(B, N, 3, 3)
+    return points.reshape(B, N, -1, 3).matmul(rots.transpose(-1, -2)).view(points.shape)
+
+
 def boolmask2idx(mask):
     # A utility function, workaround for ONNX not supporting 'nonzero'
     return torch.nonzero(mask).squeeze(1).tolist()
@@ -106,31 +128,22 @@ class BaseTransform(nn.Module):
         # undo post-transformation
         # B x N x D x H x W x 3
         points = self.frustum - post_trans.view(B, N, 1, 1, 1, 3)
-        points = (
-            torch.inverse(post_rots)
-            .view(B, N, 1, 1, 1, 3, 3)
-            .matmul(points.unsqueeze(-1))
-        )
+        points = rotate(points, torch.inverse(post_rots))
         # cam_to_lidar
         points = torch.cat(
             (
-                points[:, :, :, :, :, :2] * points[:, :, :, :, :, 2:3],
-                points[:, :, :, :, :, 2:3],
+                points[..., :2] * points[..., 2:3],
+                points[..., 2:3],
             ),
             5,
         )
         combine = camera2lidar_rots.matmul(torch.inverse(intrins))
-        points = combine.view(B, N, 1, 1, 1, 3, 3).matmul(points).squeeze(-1)
+        points = rotate(points, combine)
         points += camera2lidar_trans.view(B, N, 1, 1, 1, 3)
 
         if "extra_rots" in kwargs:
             extra_rots = kwargs["extra_rots"]
-            points = (
-                extra_rots.view(B, 1, 1, 1, 1, 3, 3)
-                .repeat(1, N, 1, 1, 1, 1, 1)
-                .matmul(points.unsqueeze(-1))
-                .squeeze(-1)
-            )
+            points = rotate(points, extra_rots.view(B, 1, 3, 3))
         if "extra_trans" in kwargs:
             extra_trans = kwargs["extra_trans"]
             points += extra_trans.view(B, 1, 1, 1, 1, 3).repeat(1, N, 1, 1, 1, 1)
@@ -140,8 +153,48 @@ class BaseTransform(nn.Module):
     def get_cam_feats(self, x, mats_dict=None):
         raise NotImplementedError
 
+    def lift(self, depth, context, B):
+        """Weight the context of each pixel by its depth distribution: [B, N, D, H, W, C].
+
+        Without gradients the product is left to bev_pool, which does not need to store it.
+        """
+        if not torch.is_grad_enabled():
+            return LiftedFeatures(depth, context)
+        x = depth.unsqueeze(1) * context.unsqueeze(2)
+        return x.view(B, -1, *x.shape[1:]).permute(0, 1, 3, 4, 5, 2)
+
+    def bev_pool_sparse(self, geom_feats, x):
+        """The same sums as bev_pool, without the ~2M x C product in memory.
+
+        A BEV cell is the sum of depth * context over the points that fall in it. That is
+        a sparse matrix (cells x pixels, holding the depth weights) times the contexts.
+        """
+        nx, ny, nz = (int(n) for n in self.nx)
+        BN, C, H, W = x.context.shape
+        B = geom_feats.shape[0]
+        cells, pixels = B * nz * nx * ny, BN * H * W
+
+        index = ((geom_feats - (self.bx - self.dx / 2.0)) / self.dx).long().view(B, -1, 3)
+        kept = ((index >= 0) & (index < self.nx)).all(-1).view(-1)
+        batch = torch.arange(B, device=index.device).view(B, 1)
+        cell = ((batch * nz + index[..., 2]) * nx + index[..., 0]) * ny + index[..., 1]
+        cell, order = cell.view(-1)[kept].int().sort()
+        pixel = torch.arange(pixels, device=index.device, dtype=torch.int32)
+        pixel = pixel.view(BN, 1, H, W).expand_as(x.depth).reshape(-1)[kept][order]
+        weight = x.depth.reshape(-1)[kept][order]
+
+        row_starts = torch.zeros(cells + 1, dtype=torch.int32, device=index.device)
+        row_starts[1:] = torch.bincount(cell, minlength=cells).cumsum(0)
+        matrix = torch.sparse_csr_tensor(row_starts, pixel, weight.float(), (cells, pixels))
+        out = matrix @ x.context.permute(0, 2, 3, 1).reshape(pixels, C).float()
+        # collapse Z, as bev_pool does
+        return out.view(B, nz, nx, ny, C).permute(0, 1, 4, 2, 3).reshape(B, nz * C, nx, ny)
+
     @force_fp32()
     def bev_pool(self, geom_feats, x):
+        if isinstance(x, LiftedFeatures):
+            return self.bev_pool_sparse(geom_feats, x)
+
         B, N, D, H, W, C = x.shape
         Nprime = B * N * D * H * W
 

@@ -1,0 +1,7 @@
+[16:17:40] AB old median 654 p95 714 max 726 ms, GPU 3502 MiB
+[16:18:23] AB new median 539 p95 594 max 610 ms, GPU 2574 MiB
+[16:19:04] AB new median 544 p95 579 max 602 ms, GPU 2574 MiB
+[16:19:51] AB old median 662 p95 705 max 725 ms, GPU 3566 MiB
+[16:21:28] camera-only mini 0.3352 0.3838 282
+[16:38:41] valext new 0.6579 0.7023 539  production 0.6579 0.7024 648
+[16:38:41] AP diff {'car': -0.0, 'truck': -0.0, 'construction_vehicle': -0.0001, 'bus': 0.0004, 'trailer': -0.0, 'barrier': 0.0, 'motorcycle': -0.0005, 'bicycle': 0.0001, 'pedestrian': -0.0, 'traffic_cone': -0.0}

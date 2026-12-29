@@ -8,7 +8,7 @@ python mlops/pipeline.py monitor
 
 Then open <http://localhost:3000>. No login is needed to look. Prometheus is at <http://localhost:9090>. Both ports are open to this machine only.
 
-![The dashboard after a run over nuScenes-mini](dashboard.png)
+![The dashboard during runs over nuScenes-mini, with a pause in between](dashboard.png)
 
 | Panel | Metric | Note |
 | --- | --- | --- |
@@ -25,7 +25,7 @@ The rules are in [prometheus/alerts.yml](prometheus/alerts.yml), with tests in `
 
 - `TritonDown`: no answer for 2 minutes.
 - `RequestsFailing`: at least one failed request in the last 5 minutes.
-- `SlowRequests`: more than 1 s per request on average, for 5 minutes. Normal is about 0.7 s.
+- `SlowRequests`: more than 1 s per request on average, for 5 minutes. Normal is about 0.55 s.
 
 They only show on the dashboard. Nothing sends a message; that would need Alertmanager and a mail or Teams address.
 

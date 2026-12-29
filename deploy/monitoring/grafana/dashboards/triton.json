@@ -669,7 +669,7 @@
       "id": 10,
       "type": "timeseries",
       "title": "Memory in use",
-      "description": "Production normally holds about 90% of the 4 GB of GPU memory, because PyTorch and TensorRT keep what they reserve.",
+      "description": "Production normally holds about 2.6 of the 4 GB of GPU memory, also when idle: PyTorch and TensorRT keep what they reserve.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

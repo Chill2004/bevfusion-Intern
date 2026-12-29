@@ -11,7 +11,7 @@ groups:
         annotations:
           summary: Requests failed in the last 5 minutes.
       - alert: SlowRequests
-        # Normal is about 0.7 s per request.
+        # Normal is about 0.55 s per request.
         expr: >
           sum(rate(nv_inference_request_duration_us[5m]))
           / sum(rate(nv_inference_request_success[5m])) > 1e6
