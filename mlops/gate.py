@@ -49,6 +49,14 @@ def check(candidate, champion, limits):
         add(f"{name} AP drop <= {limit}", new >= old - limit,
             f"{old:.3f} -> {new:.3f} ({new - old:+.3f}), {n} objects")
 
+    old_scores = champion.get("scenarios", {})
+    for name, s in candidate.get("scenarios", {}).items():
+        if name not in old_scores:
+            continue  # production was evaluated before this scenario existed
+        limit = limits["max_scenario_map_drop"]
+        new, old = s["map"], old_scores[name]["map"]
+        add(f"{name}: mAP drop <= {limit}", new >= old - limit, f"{old:.3f} -> {new:.3f} ({new - old:+.3f})")
+
     ratio = candidate["latency_ms"] / champion["latency_ms"]
     limit = limits["max_latency_ratio"]
     add(f"latency <= {limit}x", ratio <= limit,

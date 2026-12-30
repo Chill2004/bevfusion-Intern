@@ -14,8 +14,11 @@ RANGE = {"car": 50, "truck": 50, "bus": 50, "trailer": 50, "construction_vehicle
 DISTS = (0.5, 1.0, 2.0, 4.0)
 
 
-def match_sample(info, pred):
-    """Per class: number of objects, scores (descending), and a TP flag per distance."""
+def match_sample(info, pred, near=0, far=np.inf):
+    """Per class: number of objects, scores (descending), and a TP flag per distance.
+
+    Only objects and boxes between near and far metres from the car count.
+    """
     rot = Quaternion(info["lidar2ego_rotation"]).rotation_matrix
     shift = np.array(info["lidar2ego_translation"])
 
@@ -27,8 +30,8 @@ def match_sample(info, pred):
     gt_far, pred_far = ego_range(gt_xyz), ego_range(pred["boxes"][:, :3])
     out = []
     for c, name in enumerate(CLASSES):
-        gt = gt_xyz[(gt_names == name) & (gt_far < RANGE[name])][:, :2]
-        keep = (pred["labels"] == c) & (pred_far < RANGE[name])
+        gt = gt_xyz[(gt_names == name) & (gt_far >= near) & (gt_far < min(far, RANGE[name]))][:, :2]
+        keep = (pred["labels"] == c) & (pred_far >= near) & (pred_far < min(far, RANGE[name]))
         order = np.argsort(-pred["scores"][keep], kind="stable")
         scores, xy = pred["scores"][keep][order], pred["boxes"][keep][order][:, :2]
         tp = np.zeros((len(DISTS), len(scores)), bool)

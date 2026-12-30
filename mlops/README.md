@@ -9,7 +9,7 @@ python mlops/pipeline.py run --checkpoint pretrained/bevfusion-det.pth
 | Step | What happens |
 | --- | --- |
 | Train (optional) | `train` fine-tunes a registered model on nuScenes-mini and puts the result in the inbox. |
-| Screen | Triton serves the candidate and predicts 3 of the 37 scenes. If its mAP there is more than 0.1 below production, it is rejected after about 3 minutes instead of 25. |
+| Screen | Triton serves the candidate and predicts 3 of the 37 scenes. If its mAP there is more than 0.1 below production, it is rejected after about 3 minutes instead of 26. |
 | Evaluate | Triton serves the candidate, `client.py` predicts every sample, and the nuScenes evaluation scores the boxes. |
 | Gate | `gate.py` compares the scores with those of the production model, using the limits in `gate.json`. |
 | Register | MLflow stores the checkpoint, metrics, gate report, config, git commit and Triton image as a new version. Rejected models are stored too, tagged `gate=failed`. |
@@ -56,6 +56,7 @@ python mlops/pipeline.py status                    # versions, scores, and which
 python mlops/pipeline.py run --checkpoint X.pth --no-deploy
 python mlops/pipeline.py deploy --version 3        # refused if version 3 failed the gate
 python mlops/pipeline.py rollback                  # back to the previous production model
+python mlops/pipeline.py scenarios                 # scenario tests on the server, 8 minutes, no downtime
 python mlops/pipeline.py monitor                   # Prometheus + Grafana, http://localhost:3000
 python mlops/pipeline.py rebaseline --dataset valext
 python mlops/pipeline.py retire --version 2 --reason "test"   # keep the record, never deploy it
@@ -72,6 +73,7 @@ mlflow ui --backend-store-uri sqlite:///D:/vinfast/mlflow/mlflow.db   # http://l
 | `max_map_drop`, `max_nds_drop` | 0.01 | Largest allowed drop. |
 | `max_class_ap_drop` | 0.01 to 0.08 | Largest allowed AP drop, set per class. |
 | `min_class_objects` | 200 | Classes with fewer objects are not judged on their own, because their AP moves by chance. |
+| `max_scenario_map_drop` | 0.02 | Largest allowed mAP drop in each scenario below. Equal models differed by up to 0.014. |
 | `max_latency_ratio` | 1.3 | Median request latency against production, as measured when each was evaluated. After a change that makes serving faster or slower, run `rebaseline`. |
 
 ### Where the limits come from
@@ -103,7 +105,7 @@ The first version has nothing to compare with, so it only has to produce valid s
 
 Scores are compared only when both models were evaluated on exactly the same samples. To change the dataset, run `rebaseline`: it evaluates the production model on the new one.
 
-- `valext` (default): 1491 samples from 37 val scenes, covering all 10 classes, about 25 minutes. It is the [extended val set](../result/README.md#extended-val) plus the 10 scenes with the most motorcycles in part 9 of nuScenes. It leaves out scene-0553 and scene-0796, which belong to val but are used for training in nuScenes-mini: a model fine-tuned on mini has seen them. The scenes were picked for rare classes, so the scores do not stand for the full val set.
+- `valext` (default): 1491 samples from 37 val scenes, covering all 10 classes, about 26 minutes, 9 of them for the scenario tests. It is the [extended val set](../result/README.md#extended-val) plus the 10 scenes with the most motorcycles in part 9 of nuScenes. It leaves out scene-0553 and scene-0796, which belong to val but are used for training in nuScenes-mini: a model fine-tuned on mini has seen them. The scenes were picked for rare classes, so the scores do not stand for the full val set.
 - `mini`: 81 samples, about 3 minutes. A quick check. It has no trailer, construction_vehicle or barrier, so a model judged only on mini cannot replace one judged on `valext`.
 
 To build `valext`, follow the steps in [result/README.md](../result/README.md#extended-val) for part 6, repeat the download for part 9, and cut the set down to the scenes in [valext_scenes.txt](valext_scenes.txt):
@@ -112,6 +114,31 @@ To build `valext`, follow the steps in [result/README.md](../result/README.md#ex
 python tools/make_val_subset.py --meta <full> --sources <full> data/nuscenes --exclude-mini-train \
     --scenes $(cat mlops/valext_scenes.txt) --out ../nuscenes-valext-37
 ```
+
+## Scenario tests
+
+One mAP over all samples hides where a model is weak. An evaluation on `valext` therefore also scores (`scenarios.py`):
+
+- **Conditions**, from the boxes of the full evaluation: rain, dry, Singapore, objects nearer and farther than 20 m.
+- **Simulated sensor faults**, on every 15th sample: lost, blurred, dark or turned cameras, and a LiDAR that is thinned out, has only one scan, or is blocked in front.
+
+The scores go to `scenarios.json` beside the metrics of the version. The mAP is the mean over the classes with enough objects in the scenario, so compare it between models, not between conditions. A production version from before these tests has no scores for the gate to compare with; `scenarios` adds them. Camera-only models and `mini` skip the tests.
+
+Version 12, faults on 100 samples, mean AP of car, truck, barrier, pedestrian and traffic_cone:
+
+| Fault | mAP | Change |
+| --- | --- | --- |
+| none | 0.788 | |
+| front camera lost | 0.782 | -0.006 |
+| cameras turned 2 deg | 0.761 | -0.027 |
+| LiDAR 25% of points | 0.733 | -0.055 |
+| LiDAR one scan | 0.731 | -0.057 |
+| all cameras lost | 0.717 | -0.071 |
+| dark cameras | 0.710 | -0.078 |
+| blurred cameras | 0.697 | -0.091 |
+| LiDAR front blocked | 0.648 | -0.140 |
+
+This replays recorded data: the car does not react to what the model sees, so it does not replace a simulator. The rain comes from one recording, and there are no night scenes; darkened images are not a real night.
 
 ## Limitations
 

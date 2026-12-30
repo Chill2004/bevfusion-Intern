@@ -58,7 +58,10 @@ def load_points(info, data_root):
     return np.concatenate(merged).astype(np.float32)
 
 
-def build_inputs(info, data_root, with_points):
+def build_inputs(info, data_root, with_points, fault=None):
+    """fault: optional sensor fault to simulate (mlops/scenarios.py)."""
+    if fault:
+        info = fault.info(info)
     lidar2ego = np.eye(4, dtype=np.float32)
     lidar2ego[:3, :3] = Quaternion(info["lidar2ego_rotation"]).rotation_matrix
     lidar2ego[:3, 3] = info["lidar2ego_translation"]
@@ -92,6 +95,8 @@ def build_inputs(info, data_root, with_points):
         mats["LIDAR2IMAGE"].append(intrinsics @ lidar2camera)
         mats["CAMERA2LIDAR"].append(camera2lidar)
 
+    if fault:
+        images = fault.images(images)
     inputs = []
     img = httpclient.InferInput("IMAGES", [len(images)], "BYTES")
     img.set_data_from_numpy(np.array(images, dtype=np.object_))
@@ -106,6 +111,8 @@ def build_inputs(info, data_root, with_points):
     inputs.append(t)
     if with_points:
         pts = load_points(info, data_root)
+        if fault:
+            pts = fault.points(pts)
         t = httpclient.InferInput("POINTS", list(pts.shape), "FP32")
         t.set_data_from_numpy(pts)
         inputs.append(t)

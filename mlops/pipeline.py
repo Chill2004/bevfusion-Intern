@@ -297,6 +297,23 @@ def screen(infos, candidate, champion, latency, limit):
             "objects": {c: objects[c] for c in gate.CLASSES}}, [check])
 
 
+def has_scenarios(dataset, config):
+    """mini is too small to split, and half of the faults need a LiDAR."""
+    return dataset == "valext" and not is_camera_only(config)
+
+
+def write_scenarios(infos, data_root, boxes, url, out):
+    """mAP per driving condition and per sensor fault, in out/scenarios.json."""
+    import scenarios
+
+    faults = scenarios.run_faults(infos, data_root, url)
+    with open(out / "faults.pkl", "wb") as f:
+        pickle.dump(faults, f)
+    scores = {**scenarios.score_slices(infos, boxes), **scenarios.score_faults(infos, faults)}
+    (out / "scenarios.json").write_text(json.dumps(scores, indent=1))
+    return scores
+
+
 def evaluate(checkpoint, config, dataset, out, champion_boxes=None, screen_limit=None):
     """Serve the checkpoint, predict every sample, score it. Returns the metrics.
 
@@ -333,6 +350,9 @@ def evaluate(checkpoint, config, dataset, out, champion_boxes=None, screen_limit
         with open(pred, "wb") as f:
             pickle.dump(saved, f)
         stats.write_text(json.dumps({"latency_ms": latency}))
+        if has_scenarios(dataset, config):
+            log("scenario tests: conditions and simulated sensor faults")
+            write_scenarios(infos, data_root, saved, "localhost:8010", out)
 
     log("scoring with the nuScenes evaluation")
     text = sh("docker", "run", "--rm", "-v", f"{REPO.as_posix()}:/workspace/bevfusion",
@@ -358,6 +378,8 @@ def evaluate(checkpoint, config, dataset, out, champion_boxes=None, screen_limit
         "objects": {c: objects[c] for c in gate.CLASSES},
     }
     (out / "metrics.json").write_text(json.dumps(metrics, indent=1))
+    if (out / "scenarios.json").exists():
+        metrics["scenarios"] = json.loads((out / "scenarios.json").read_text())
     log(f"mAP {metrics['map']:.4f}  NDS {metrics['nds']:.4f}  median latency {metrics['latency_ms']:.0f} ms")
     return metrics
 
@@ -422,7 +444,10 @@ class Registry:
         return path
 
     def metrics(self, version):
-        return json.loads(self.file(version, "evaluation/metrics.json").read_text())
+        metrics = json.loads(self.file(version, "evaluation/metrics.json").read_text())
+        with contextlib.suppress(PipelineError):  # versions from before the scenario tests have none
+            metrics["scenarios"] = json.loads(self.file(version, "evaluation/scenarios.json").read_text())
+        return metrics
 
     def baseline(self, champion, dataset):
         """The version that holds the scores of the production weights on a dataset, or None."""
@@ -741,6 +766,29 @@ def cmd_rollback(args):
     return 0
 
 
+def cmd_scenarios(args):
+    """Run the scenario tests on the production server and keep the scores with its version."""
+    reg = Registry()
+    champion = reg.alias("champion")
+    if not champion or serving_version() != str(champion.version):
+        raise PipelineError("the server does not run the champion version; see 'status'")
+    name = champion.tags["dataset"].split("-")[0]
+    if not has_scenarios(name, champion.tags["config"]):
+        raise PipelineError("the scenario tests need a LiDAR model evaluated on valext")
+    out = REPO / "work_dirs" / "pipeline" / f"{datetime.now():%Y%m%d-%H%M%S}-scenarios"
+    out.mkdir(parents=True)
+    with open(reg.file(champion, "evaluation/predictions.pkl"), "rb") as f:
+        boxes = pickle.load(f)
+    with gpu_lock():
+        scores = write_scenarios(load_infos(DATASETS[name]), DATASETS[name], boxes, "localhost:8000", out)
+    for f in ("scenarios.json", "faults.pkl"):
+        reg.client.log_artifact(champion.run_id, str(out / f), "evaluation")
+    for name, s in scores.items():
+        print(f"    {name:<22}{s['map']:7.4f}")
+    log(f"stored with version {champion.version}")
+    return 0
+
+
 def serving_version():
     """The registry version of the production container, or "" if unknown."""
     if not container_state(PROD):
@@ -811,6 +859,8 @@ def main():
     p.add_argument("--reason", required=True)
     p.set_defaults(func=cmd_retire)
     sub.add_parser("rollback", help="go back to the previous version").set_defaults(func=cmd_rollback)
+    sub.add_parser("scenarios", help="test production per driving condition and with sensor faults"
+                   ).set_defaults(func=cmd_scenarios)
     sub.add_parser("status", help="list versions and what is serving").set_defaults(func=cmd_status)
     sub.add_parser("monitor", help="start Prometheus and Grafana").set_defaults(func=cmd_monitor)
     args = ap.parse_args()
