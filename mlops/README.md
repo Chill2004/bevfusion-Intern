@@ -62,7 +62,7 @@ python mlops/pipeline.py retire --version 2 --reason "test"   # keep the record,
 mlflow ui --backend-store-uri sqlite:///D:/vinfast/mlflow/mlflow.db   # http://localhost:5000
 ```
 
-`champion` is the MLflow alias of the version in production, and `previous` is the one before it.
+`champion` is the MLflow alias of the version in production, and `previous` is the one before it. A rollback clears `previous`, so running it twice cannot bring back the model you just left; use `deploy --version N` for that.
 
 ## Gate
 
