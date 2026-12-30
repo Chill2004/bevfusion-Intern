@@ -32,4 +32,6 @@ ENV RDMAV_FORK_SAFE=1 \
     PYTHONPATH=/workspace/bevfusion
 
 WORKDIR /workspace/bevfusion
-CMD ["tritonserver", "--model-repository=/workspace/bevfusion/deploy/triton/model_repository"]
+# summary_latencies: export p95 and p99 of the last minute (deploy/monitoring).
+CMD ["tritonserver", "--model-repository=/workspace/bevfusion/deploy/triton/model_repository", \
+     "--metrics-config", "summary_latencies=true"]

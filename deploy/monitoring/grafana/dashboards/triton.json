@@ -390,8 +390,8 @@
     {
       "id": 7,
       "type": "timeseries",
-      "title": "Average request time",
-      "description": "Average, not a percentile: Triton only exports the total time. Empty when there are no requests.",
+      "title": "Request time",
+      "description": "Average, p95 and p99: 95% and 99% of the requests of the last minute took at most this long. Triton computes the percentiles itself. With few requests the slowest one may not show in them. Empty when there are no requests.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -411,6 +411,28 @@
           },
           "expr": "sum(rate(nv_inference_request_duration_us[$__rate_interval])) / sum(rate(nv_inference_request_success[$__rate_interval])) / 1000",
           "legendFormat": "Average",
+          "instant": false,
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(nv_inference_request_summary_us{quantile=\"0.95\"} >= 0) / 1000",
+          "legendFormat": "p95",
+          "instant": false,
+          "range": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(nv_inference_request_summary_us{quantile=\"0.99\"} >= 0) / 1000",
+          "legendFormat": "p99",
           "instant": false,
           "range": true
         }
@@ -447,14 +469,48 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p95"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#199e70"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p99"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              }
+            ]
           }
         ]
       },
       "options": {
         "legend": {
-          "showLegend": false,
+          "showLegend": true,
           "displayMode": "list",
-          "placement": "bottom"
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
         },
         "tooltip": {
           "mode": "multi",
