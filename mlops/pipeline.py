@@ -736,6 +736,8 @@ def cmd_rollback(args):
     if not previous:
         raise PipelineError("there is no previous version to go back to")
     deploy(reg, previous, force=True)  # it was in production before
+    # deploy() has just made the version we left "previous"; a second rollback must not bring it back.
+    reg.client.delete_registered_model_alias(MODEL, "previous")
     return 0
 
 
