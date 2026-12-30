@@ -25,7 +25,7 @@ The rules are in [prometheus/alerts.yml](prometheus/alerts.yml), with tests in `
 
 - `TritonDown`: no answer for 2 minutes.
 - `RequestsFailing`: at least one failed request in the last 5 minutes.
-- `SlowRequests`: more than 1 s per request on average, for 5 minutes. Normal is about 0.55 s.
+- `SlowRequests`: more than 1 s per request on average, for 5 minutes, with at least 20 requests in the last 5 minutes. Normal is about 0.55 s.
 
 They only show on the dashboard. Nothing sends a message; that would need Alertmanager and a mail or Teams address.
 
