@@ -470,7 +470,7 @@ class Registry:
         }
         record = out / "train.json"
         training = json.loads(record.read_text()) if record.exists() else {}
-        if training:
+        if "base_version" in training:  # missing if tools/finetune.py was run by hand
             tags["base_version"] = str(training["base_version"])
         run = self.client.create_run(self.experiment, run_name=out.name, tags=tags)
         rid = run.info.run_id
