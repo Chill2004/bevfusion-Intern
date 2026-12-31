@@ -19,6 +19,7 @@ import os
 import random
 import time
 
+import mmcv
 import numpy as np
 import torch
 from mmcv import Config
@@ -54,6 +55,26 @@ def allocate_state(optimizer, params):
         state["step"] = torch.zeros_like(state["step"])
 
 
+def match_sweeps(pipeline, reference):
+    """Merge as many LiDAR sweeps as at inference. The detection config trains on a single one (sweeps_num: 0)."""
+    sweeps = next(t.sweeps_num for t in reference if t.type == "LoadPointsFromMultiSweeps")
+    for t in pipeline:
+        if t.type == "LoadPointsFromMultiSweeps":
+            t.sweeps_num = sweeps
+    return sweeps
+
+
+def without_radar(pipeline, ann_file):
+    """Drop the radar steps if the data has no radar. The config loads it even for models that do not use it."""
+    if "radars" in mmcv.load(ann_file)["infos"][0]:
+        return pipeline
+    pipeline = [t for t in pipeline if t.type != "LoadRadarPointsMultiSweeps"]
+    for t in pipeline:
+        if t.type == "Collect3D":
+            t["keys"] = [k for k in t["keys"] if k != "radar"]
+    return pipeline
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("config")
@@ -81,6 +102,8 @@ def main():
     train = cfg.data.train
     if train.type == "CBGSDataset":  # class balancing would repeat rare samples; use each one once
         train = train.dataset
+    sweeps = match_sweeps(train.pipeline, cfg.data.val.pipeline)
+    train.pipeline = without_radar(train.pipeline, train.ann_file)
     dataset = build_dataset(train)
     loader = build_dataloader(dataset, samples_per_gpu=1, workers_per_gpu=args.workers,
                               dist=False, shuffle=True, seed=args.seed)
@@ -104,7 +127,7 @@ def main():
     warmup = max(1, total // 10)
     print(f"{len(dataset)} samples, {total} steps, {sum(p.numel() for p in params) / 1e6:.1f} M trainable "
           f"parameters, frozen: {args.freeze}", flush=True)
-    losses, step, epoch, start = [], 0, 0, time.time()
+    losses, step, epoch, skipped, start = [], 0, 0, 0, time.time()
     while step < total:
         dataset.set_epoch(epoch)
         for data in loader:
@@ -112,8 +135,16 @@ def main():
                 group["lr"] = args.lr * lr_factor(step, total, warmup)
             optimizer.zero_grad(set_to_none=False)
             torch.cuda.empty_cache()  # start every step with unfragmented memory
-            loss = model.train_step(data, optimizer)["loss"]
-            loss.backward()
+            try:
+                loss = model.train_step(data, optimizer)["loss"]
+                loss.backward()
+            except torch.cuda.OutOfMemoryError:  # a sample with unusually many points
+                loss = None  # frees the graph
+                skipped += 1
+                print(f"step {step}: out of memory, sample skipped ({skipped} so far)", flush=True)
+                if skipped > max(1, 0.02 * total):
+                    raise SystemExit("too many samples do not fit; lower model.encoders.lidar.voxelize.max_voxels")
+                continue
             norm = torch.nn.utils.clip_grad_norm_(params, cfg.optimizer_config.grad_clip.max_norm)
             if not (torch.isfinite(loss) and torch.isfinite(norm)):
                 raise SystemExit(f"step {step}: loss {loss.item()}, gradient norm {norm.item()}; no checkpoint written")
@@ -130,8 +161,8 @@ def main():
 
     tenth = max(1, total // 10)
     record = {
-        "dataset": train.ann_file, "samples": len(dataset), "steps": total, "lr": args.lr,
-        "frozen": args.freeze, "seed": args.seed, "options": opts,
+        "dataset": train.ann_file, "samples": len(dataset), "lidar_sweeps": sweeps + 1, "steps": total, "lr": args.lr,
+        "skipped_out_of_memory": skipped, "frozen": args.freeze, "seed": args.seed, "options": opts,
         "loss_first": round(float(np.mean(losses[:tenth])), 4),
         "loss_last": round(float(np.mean(losses[-tenth:])), 4),
         "minutes": round((time.time() - start) / 60, 1),

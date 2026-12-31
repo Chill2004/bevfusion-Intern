@@ -34,9 +34,20 @@ python mlops/pipeline.py train     # in another
 
 `train` starts from the production model (`--version` picks another), runs [tools/finetune.py](../tools/finetune.py) on the 323 training samples of nuScenes-mini, and puts the new checkpoint in the inbox. `watch` then evaluates it like any other. The settings and losses travel along in a `.train.json` file and end up in MLflow, with the version the model was trained from.
 
-The settings are made for a 4 GB GPU: batch size 1, FP32, Swin backbone and BatchNorm statistics frozen (12.3 M of 39.8 M parameters are trained), peak memory 2.7 GB, about 2 s per step. The learning rate of 6e-6 is the 2e-4 of the original config, which assumes a batch of 32, scaled to a batch of 1.
+The settings are made for a 4 GB GPU: batch size 1, FP32, Swin backbone and BatchNorm statistics frozen (12.3 M of 39.8 M parameters are trained), peak memory 3.3 GB, about 2 to 3 s per step. Ten LiDAR sweeps are merged, as at inference; the config itself trains on one. The learning rate of 6e-6 is the 2e-4 of the original config, which assumes a batch of 32, scaled to a batch of 1.
 
-Do not expect a better model: the pretrained checkpoint has already seen the full nuScenes training set, which includes these samples. The step shows that the pipeline works from end to end. In the first full run (36 minutes), the fine-tuned model scored mAP 0.645 / NDS 0.690 against 0.658 / 0.702 in production, and the gate rejected it.
+Do not expect a better model: the pretrained checkpoint has already seen the full nuScenes training set, which includes these samples. The step shows that the pipeline works from end to end. In the first full run (36 minutes, still with one LiDAR sweep), the fine-tuned model scored mAP 0.645 / NDS 0.690 against 0.658 / 0.702 in production, and the gate rejected it. With ten sweeps it scored 0.635 / 0.684 and was rejected too.
+
+### Another dataset: Argoverse 2
+
+[tools/download_av2.py](../tools/download_av2.py) fetches 40 logs of the Argoverse 2 Sensor dataset (4.9 GB, no login, CC BY-NC-SA 4.0), and [tools/convert_av2.py](../tools/convert_av2.py) writes them in the nuScenes layout; the command for fine-tuning is at the top of that file. The whole camera branch has to stay frozen, or the denser LiDAR data runs out of memory on 4 GB. Two epochs over 448 samples took 28 minutes:
+
+| mAP | Production | Fine-tuned |
+| --- | --- | --- |
+| Argoverse 2, 192 samples from 12 other logs, 6 classes | 0.627 | 0.679 |
+| nuScenes `valext`, 1491 samples | 0.658 | 0.592 |
+
+The model improves on the new data, mostly on trucks (0.380 to 0.656), gets worse on pedestrians (0.838 to 0.788), and forgets part of nuScenes, so the gate rejects it. Bicycles are left out of the Argoverse mAP: Argoverse labels every bicycle in a docking station and nuScenes does not. The Argoverse scores come from the approximate AP in `quick_ap.py`.
 
 ## Setup
 
