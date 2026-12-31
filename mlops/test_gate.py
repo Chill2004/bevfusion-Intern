@@ -42,6 +42,14 @@ def test_rules(change, expected):
     assert verdict(**change) is expected
 
 
+@pytest.mark.parametrize("rain, expected", [(0.70, True), (0.69, True), (0.66, False), (float("nan"), False)])
+def test_scenarios(rain, expected):
+    old = {**BASE, "scenarios": {"rain": {"map": 0.70}}}
+    new = {**BASE, "scenarios": {"rain": {"map": rain}, "new scenario": {"map": 0.1}}}
+    assert gate.passed(gate.check(new, old, LIMITS)) is expected
+    assert gate.passed(gate.check(new, BASE, LIMITS))  # production has no scenario scores yet
+
+
 def test_first_version():
     assert gate.passed(gate.check(BASE, None, LIMITS))
     assert not gate.passed(gate.check({**BASE, "map": 0.0}, None, LIMITS))

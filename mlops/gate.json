@@ -15,5 +15,6 @@
     "traffic_cone": 0.03
   },
   "min_class_objects": 200,
+  "max_scenario_map_drop": 0.02,
   "max_latency_ratio": 1.3
 }
